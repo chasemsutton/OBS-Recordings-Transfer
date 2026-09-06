@@ -2,7 +2,7 @@ namespace OBS.RecordingsTransfer.Models;
 
 public class AppSettings
 {
-    public string SourcePath { get; set; } = "";
+    public string SourcePath { get; set; } = GetDefaultSourcePath();
     public string DestinationPath { get; set; } = "";
     public int MaxFileAgeDays { get; set; } = 90;
     public double MinFreeSpaceGb { get; set; } = 25;
@@ -24,4 +24,7 @@ public class AppSettings
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
     public bool SkipDestinationYearWarning { get; set; } = false;
     public bool ShowSettingsPanel { get; set; } = true;
+
+    public static string GetDefaultSourcePath() =>
+        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
 }

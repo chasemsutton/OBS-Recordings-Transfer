@@ -12,7 +12,7 @@ internal static class Program
     private const string ExeName = "OBS Recordings Transfer.exe";
     private const string LegacyAppName = "ODBC Recordings Transfer";
     private const string LegacyExeName = "ODBC Recordings Transfer.exe";
-    private const string Version = "2.3.10";
+    private const string Version = "2.3.11";
     private const string Publisher = "chasemsutton";
     private const string UninstallKeyName = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F4E2A91-6C3D-4B7E-9F1A-2D5E8C0B4A73}";
 
@@ -395,8 +395,10 @@ internal static class Program
         if (File.Exists(configPath))
             return;
 
+        var videosPath = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+
         File.WriteAllText(configPath,
-            "Source Path: \"\"\r\n" +
+            $"Source Path: \"{videosPath}\"\r\n" +
             "Destination Path: \"\"\r\n" +
             "Max File Age (days): \"90\"\r\n" +
             "Minimum Free Space (GB): \"25\"\r\n" +

@@ -68,7 +68,7 @@ public class TransferActionViewModel : ViewModelBase
         Progress = 1;
         ProgressText = "";
         CompletedAt = completedAt;
-        Label = AppendTimestamp(message ?? DefaultCompletedLabel(), completedAt);
+        Label = FormatFinishedLabel(message ?? DefaultCompletedLabel(), completedAt);
     }
 
     public void MarkSkipped(DateTime completedAt, string? message = null)
@@ -77,7 +77,7 @@ public class TransferActionViewModel : ViewModelBase
         ProgressText = "";
         CompletedAt = completedAt;
         if (!string.IsNullOrWhiteSpace(message))
-            Label = AppendTimestamp(message, completedAt);
+            Label = FormatFinishedLabel(message, completedAt);
     }
 
     public void MarkFailed(DateTime completedAt, string? message = null)
@@ -86,21 +86,33 @@ public class TransferActionViewModel : ViewModelBase
         ProgressText = "";
         CompletedAt = completedAt;
         if (!string.IsNullOrWhiteSpace(message))
-            Label = AppendTimestamp(message, completedAt);
+            Label = FormatFinishedLabel(message, completedAt);
         else
-            Label = AppendTimestamp($"Failed: {FileName}", completedAt);
+            Label = FormatFinishedLabel($"Failed: {FileName}", completedAt);
     }
 
     private string DefaultCompletedLabel() => ActionType switch
     {
-        TransferActionType.Delete => $"Deleted: {FileName}",
+        TransferActionType.Delete => $"Deleted old MKV: {FileName}",
         TransferActionType.Skip => $"Skipped: {FileName}",
         _ => $"Moved: {FileName}"
     };
 
-    private static string AppendTimestamp(string text, DateTime completedAt)
+    /// <summary>
+    /// Formats finished queue labels like: Deleted old MKV (9:15 AM): filename.mp4
+    /// </summary>
+    private string FormatFinishedLabel(string text, DateTime completedAt)
     {
-        var stamp = completedAt.ToString("h:mm:ss tt");
-        return $"{text}  ({stamp})";
+        var stamp = completedAt.ToString("h:mm tt");
+        var fileSuffix = $": {FileName}";
+
+        if (!string.IsNullOrEmpty(FileName)
+            && text.EndsWith(fileSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            var description = text[..^fileSuffix.Length].TrimEnd();
+            return $"{description} ({stamp}): {FileName}";
+        }
+
+        return $"{text} ({stamp})";
     }
 }
