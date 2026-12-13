@@ -11,7 +11,8 @@ namespace OBS.RecordingsTransfer.Controls;
 /// <item>Unfolded: full-width selector, full-width action button underneath.</item>
 /// <item>Folded: the selector shrinks to just the current mode and the button slides up beside it.</item>
 /// </list>
-/// Children, in order: [0] full selector, [1] folded mode chip, [2] action button.
+/// Children, in order: [0] selector (its segments use <see cref="FoldingSegmentsPanel"/> bound to
+/// <see cref="Fold"/>), [1] action button.
 /// </summary>
 public sealed class ModeActionPanel : System.Windows.Controls.Panel
 {
@@ -26,8 +27,7 @@ public sealed class ModeActionPanel : System.Windows.Controls.Panel
     /// <summary>0 = unfolded, 1 = folded. Animated; drives layout.</summary>
     public static readonly DependencyProperty FoldProperty = DependencyProperty.Register(
         nameof(Fold), typeof(double), typeof(ModeActionPanel),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure,
-            (d, _) => ((ModeActionPanel)d).UpdateChildVisibility()));
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure));
 
     public bool IsFolded
     {
@@ -44,8 +44,7 @@ public sealed class ModeActionPanel : System.Windows.Controls.Panel
     private double _foldedButtonWidth;
 
     private UIElement? Selector => InternalChildren.Count > 0 ? InternalChildren[0] : null;
-    private UIElement? Chip => InternalChildren.Count > 1 ? InternalChildren[1] : null;
-    private UIElement? Button => InternalChildren.Count > 2 ? InternalChildren[2] : null;
+    private UIElement? Button => InternalChildren.Count > 1 ? InternalChildren[1] : null;
 
     private void AnimateFold()
     {
@@ -66,32 +65,9 @@ public sealed class ModeActionPanel : System.Windows.Controls.Panel
         BeginAnimation(FoldProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
 
-    private void UpdateChildVisibility()
-    {
-        var t = Fold;
-        if (Selector is { } selector)
-        {
-            // Fade the full selector out over the first part of the fold, the chip in over the rest.
-            selector.Opacity = Math.Clamp(1 - t * 1.6, 0, 1);
-            selector.IsHitTestVisible = t < 0.5;
-        }
-        if (Chip is { } chip)
-        {
-            chip.Opacity = Math.Clamp((t - 0.25) / 0.75, 0, 1);
-            chip.IsHitTestVisible = t >= 0.5;
-        }
-    }
-
-    protected override void OnVisualChildrenChanged(DependencyObject visualAdded, DependencyObject visualRemoved)
-    {
-        base.OnVisualChildrenChanged(visualAdded, visualRemoved);
-        UpdateChildVisibility();
-    }
-
     private static double Lerp(double from, double to, double t) => from + (to - from) * t;
 
-    private double SelectorHeight() =>
-        Math.Max(Selector?.DesiredSize.Height ?? 0, Chip?.DesiredSize.Height ?? 0);
+    private double SelectorHeight() => Selector?.DesiredSize.Height ?? 0;
 
     private double FoldedButtonWidth(double available)
     {
@@ -105,7 +81,6 @@ public sealed class ModeActionPanel : System.Windows.Controls.Panel
     {
         var width = double.IsInfinity(availableSize.Width) ? 400 : availableSize.Width;
         Selector?.Measure(new Size(width, double.PositiveInfinity));
-        Chip?.Measure(new Size(width, double.PositiveInfinity));
         var buttonWidth = _foldedButtonWidth = FoldedButtonWidth(width);
 
         var selectorHeight = SelectorHeight();
@@ -124,10 +99,9 @@ public sealed class ModeActionPanel : System.Windows.Controls.Panel
         var selectorHeight = SelectorHeight();
         var buttonWidth = _foldedButtonWidth;
 
-        // Selector / chip shrink from full width to leave room for the button.
+        // The selector shrinks from full width to leave room for the button.
         var selectorWidth = Math.Max(0, Lerp(width, width - buttonWidth - Gap, t));
         Selector?.Arrange(new Rect(0, 0, selectorWidth, selectorHeight));
-        Chip?.Arrange(new Rect(0, 0, selectorWidth, selectorHeight));
 
         // Button travels from the row below (full width) to beside the selector (natural width).
         var buttonRect = new Rect(

@@ -396,13 +396,6 @@ public class MainViewModel : ViewModelBase
         _ => "Transfers only run when you press Run transfer."
     };
 
-    public string TransferModeLabel => TransferMode switch
-    {
-        TransferMode.AutoStart => "Auto-start",
-        TransferMode.Continuous => "Continuous",
-        _ => "Manual"
-    };
-
     /// <summary>
     /// While something is happening (watching, transferring, countdowns) the mode selector folds
     /// down to the current mode and the action button sits beside it on one row.
@@ -1876,7 +1869,6 @@ public class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsContinuousMode));
         OnPropertyChanged(nameof(ShowStopTransferButton));
         OnPropertyChanged(nameof(TransferModeDescription));
-        OnPropertyChanged(nameof(TransferModeLabel));
         OnPropertyChanged(nameof(PrimaryActionText));
         CommandManager.InvalidateRequerySuggested();
         UpdateStatusPresentation();

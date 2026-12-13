@@ -147,7 +147,8 @@
                          countdowns): the selector folds to the current mode and the action sits beside it. -->
                     <c:ModeActionPanel Margin="0,12,0,0" IsFolded="{Binding IsModeFolded}">
                         <Border Style="{StaticResource SegmentedHostStyle}">
-                            <UniformGrid Rows="1">
+                            <!-- Folds to just the selected mode: the others shrink and slide underneath it. -->
+                            <c:FoldingSegmentsPanel Fold="{Binding Fold, RelativeSource={RelativeSource AncestorType=c:ModeActionPanel}}">
                                 <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Manual"
                                              IsChecked="{Binding IsTransferModeNone}"
                                              ToolTip="Transfers run only when you press Run transfer. Nothing starts automatically."/>
@@ -157,18 +158,7 @@
                                 <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Continuous"
                                              IsChecked="{Binding IsTransferModeContinuous}"
                                              ToolTip="Keep watching for remux-ready MP4s and transfer them as they appear. Stop returns to Manual."/>
-                            </UniformGrid>
-                        </Border>
-
-                        <!-- Folded selector: just the active mode -->
-                        <Border Style="{StaticResource SegmentedHostStyle}" ToolTip="{Binding TransferModeDescription}">
-                            <Border CornerRadius="6" Background="{DynamicResource SegmentSelectedBrush}" Padding="10,6">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Direction="270" Opacity="0.18" Color="Black"/>
-                                </Border.Effect>
-                                <TextBlock Text="{Binding TransferModeLabel}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
-                            </Border>
+                            </c:FoldingSegmentsPanel>
                         </Border>
 
                         <Button Command="{Binding TransferPrimaryCommand}" AutomationProperties.Name="{Binding PrimaryActionText}">
