@@ -10,15 +10,20 @@
     <ApplicationIcon>transfer_icon.ico</ApplicationIcon>
     <AssemblyName>OBS Recordings Transfer</AssemblyName>
     <RootNamespace>OBS.RecordingsTransfer</RootNamespace>
-    <Version>2.4.0</Version>
-    <AssemblyVersion>2.4.0.0</AssemblyVersion>
-    <FileVersion>2.4.0.0</FileVersion>
-    <InformationalVersion>2.4.0</InformationalVersion>
+    <Version>2.4.1</Version>
+    <AssemblyVersion>2.4.1.0</AssemblyVersion>
+    <FileVersion>2.4.1.0</FileVersion>
+    <InformationalVersion>2.4.1</InformationalVersion>
     <RepositoryUrl>https://github.com/chasemsutton/OBS-Recordings-Transfer</RepositoryUrl>
     <Company>chasemsutton</Company>
     <Product>OBS Recordings Transfer</Product>
     <Description>Transfer MP4 recordings and clean up old MKV files</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Also embedded as a WPF resource so windows can set their taskbar icon explicitly. -->
+    <Resource Include="transfer_icon.ico" />
+  </ItemGroup>
 
 
 </Project>

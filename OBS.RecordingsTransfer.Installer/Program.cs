@@ -12,7 +12,7 @@ internal static class Program
     private const string ExeName = "OBS Recordings Transfer.exe";
     private const string LegacyAppName = "ODBC Recordings Transfer";
     private const string LegacyExeName = "ODBC Recordings Transfer.exe";
-    private const string Version = "2.4.0";
+    private const string Version = "2.4.1";
     private const string Publisher = "chasemsutton";
     private const string UninstallKeyName = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F4E2A91-6C3D-4B7E-9F1A-2D5E8C0B4A73}";
 
@@ -94,6 +94,7 @@ internal static class Program
             }
 
             WriteDefaultConfig(installDir);
+            RefreshShellIcons(exePath);
             RegisterUninstall(installDir);
 
             MessageBox.Show(
@@ -152,6 +153,7 @@ internal static class Program
             }
 
             MigrateStartupEntry();
+            RefreshShellIcons(exePath);
 
             MessageBox.Show(
                 "Update complete.\n\nYou can launch OBS Recordings Transfer now.",
@@ -347,10 +349,59 @@ internal static class Program
         shortcut.TargetPath = targetPath;
         shortcut.WorkingDirectory = Path.GetDirectoryName(targetPath);
         shortcut.Description = AppName;
+        shortcut.IconLocation = targetPath + ",0";
         shortcut.Save();
 
         if (Marshal.IsComObject(shell))
             Marshal.ReleaseComObject(shell);
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
+
+    /// <summary>
+    /// Explorer caches icons by file path, so after overwriting the exe in place the Start Menu,
+    /// desktop and pinned taskbar shortcuts keep showing the old icon. Tell the shell to refresh.
+    /// </summary>
+    private static void RefreshShellIcons(string exePath)
+    {
+        const int SHCNE_UPDATEITEM = 0x00002000;
+        const int SHCNE_ASSOCCHANGED = 0x08000000;
+        const uint SHCNF_IDLIST = 0x0000;
+        const uint SHCNF_PATHW = 0x0005;
+        const uint SHCNF_FLUSH = 0x1000;
+
+        try
+        {
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSH, exePath, IntPtr.Zero);
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch
+        {
+            // Best effort.
+        }
+
+        try
+        {
+            // Rebuilds the per-user icon cache on Windows 10/11 (covers pinned taskbar icons).
+            var ie4uinit = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "ie4uinit.exe");
+            if (File.Exists(ie4uinit))
+            {
+                using var process = Process.Start(new ProcessStartInfo(ie4uinit, "-show")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                });
+                process?.WaitForExit(10000);
+            }
+        }
+        catch
+        {
+            // Best effort.
+        }
     }
 
     private static void RemoveShortcut(string shortcutAppName)

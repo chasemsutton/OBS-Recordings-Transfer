@@ -21,9 +21,32 @@ public class ThemedWindow : Window
 
     private static readonly bool IsWindows11 = Environment.OSVersion.Version.Build >= 22000;
 
+    private static readonly System.Windows.Media.ImageSource? AppWindowIcon = LoadAppIcon();
+
+    private static System.Windows.Media.ImageSource? LoadAppIcon()
+    {
+        try
+        {
+            // BitmapFrame keeps the decoder, so Windows can pick the 16/24/32 px frames from the .ico.
+            var frame = System.Windows.Media.Imaging.BitmapFrame.Create(
+                new Uri("pack://application:,,,/transfer_icon.ico", UriKind.Absolute));
+            frame.Freeze();
+            return frame;
+        }
+        catch
+        {
+            return null; // Optional: the app stays usable without it.
+        }
+    }
+
     public ThemedWindow()
     {
         SetResourceReference(StyleProperty, "ThemedWindowStyle");
+
+        // Set the window icon explicitly. Without it the taskbar falls back to the shell's cached
+        // copy of the exe icon, which can stay stale after an in-place update.
+        if (AppWindowIcon != null)
+            Icon = AppWindowIcon;
 
         // Windows 11 draws its own 1px border around rounded windows; avoid doubling it.
         if (IsWindows11)
