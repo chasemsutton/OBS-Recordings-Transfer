@@ -1,0 +1,92 @@
+<c:ThemedWindow x:Class="OBS.RecordingsTransfer.Views.HistoryWindow"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:c="clr-namespace:OBS.RecordingsTransfer.Controls"
+                Title="Transfer history"
+                Height="720" Width="780" MinHeight="420" MinWidth="520"
+                WindowStartupLocation="CenterOwner">
+    <Grid Margin="20,4,20,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="2,0,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                    Command="{Binding ClearHistoryCommand}" ToolTip="Remove every entry from the history list" AutomationProperties.Name="Clear history">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE74D;" FontSize="12" Margin="0,0,8,0"/>
+                    <TextBlock Text="Clear history"/>
+                </StackPanel>
+            </Button>
+            <StackPanel>
+                <TextBlock Text="Transfer history" Style="{StaticResource TitleTextStyle}"/>
+                <TextBlock Text="{Binding SummaryText}" Margin="0,4,0,0" Style="{StaticResource CaptionTextStyle}" FontSize="13"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="1" Margin="0,18,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="160"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <TextBox x:Name="SearchBox" AutomationProperties.Name="Search history" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=150}"
+                         Padding="34,8,30,8"/>
+                <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE721;" FontSize="13" HorizontalAlignment="Left"
+                           Margin="12,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}" IsHitTestVisible="False"/>
+                <TextBlock Text="Search by file name" Margin="35,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                           Foreground="{DynamicResource TextTertiaryBrush}"
+                           Visibility="{Binding Text, ElementName=SearchBox, Converter={StaticResource HasValueToVis}, ConverterParameter=Invert}"/>
+                <Button Style="{StaticResource IconButtonStyle}" Width="26" Height="26" FontSize="10" Content="&#xE711;"
+                        HorizontalAlignment="Right" Margin="0,0,4,0" Command="{Binding ClearSearchCommand}" ToolTip="Clear search"
+                        Visibility="{Binding Text, ElementName=SearchBox, Converter={StaticResource HasValueToVis}}"/>
+            </Grid>
+            <Border Grid.Column="1" Style="{StaticResource SegmentedHostStyle}" Margin="12,0,0,0">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="HistoryFilter" Content="All" IsChecked="{Binding IsFilterAll}"/>
+                    <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="HistoryFilter" Content="Moved" IsChecked="{Binding IsFilterMoved}"/>
+                    <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="HistoryFilter" Content="Deleted" IsChecked="{Binding IsFilterDeleted}"/>
+                    <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="HistoryFilter" Content="Failed" IsChecked="{Binding IsFilterFailed}"/>
+                    <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="HistoryFilter" Content="Skipped" IsChecked="{Binding IsFilterSkipped}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="6,0,0,6">
+            <Grid>
+                <ListBox ItemsSource="{Binding View}" Style="{StaticResource PlainListBoxStyle}" Padding="0,0,6,0"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Focusable" Value="False"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter/>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.GroupStyle>
+                        <StaticResource ResourceKey="DayGroupStyle"/>
+                    </ListBox.GroupStyle>
+                </ListBox>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Style="{StaticResource GlyphStyle}" Text="&#xE81C;" FontSize="28" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                    <TextBlock Text="{Binding EmptyText}" Margin="0,10,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </StackPanel>
+                <TextBlock Text="{Binding ResultText}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,2"
+                           FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}" IsHitTestVisible="False"/>
+            </Grid>
+        </Border>
+    </Grid>
+</c:ThemedWindow>

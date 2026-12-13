@@ -7,5 +7,5 @@ namespace OBS.RecordingsTransfer;
 /// </summary>
 public static class AppCompatibility
 {
-    public static readonly Version MinCompatibleVersion = new(2, 2, 0);
+    public static readonly Version MinCompatibleVersion = new(2, 4, 0);
 }

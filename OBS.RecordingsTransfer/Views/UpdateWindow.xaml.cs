@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using OBS.RecordingsTransfer.Controls;
 using OBS.RecordingsTransfer.Models;
 using OBS.RecordingsTransfer.Services;
 
 namespace OBS.RecordingsTransfer.Views;
 
-public partial class UpdateWindow : Window
+public partial class UpdateWindow : ThemedWindow
 {
     private readonly UpdateService _updateService;
     private readonly IReadOnlyList<UpdateInfo> _releases;
@@ -31,11 +32,12 @@ public partial class UpdateWindow : Window
         var isBetaPicker = _releases.Count > 1 || _releases[0].Channel == UpdateChannel.Beta;
         if (isBetaPicker)
         {
-            Title = "Beta Releases";
-            TitleText.Text = "Beta Releases";
+            Title = "Beta releases";
+            TitleText.Text = "Beta releases";
             VersionPickerPanel.Visibility = Visibility.Visible;
-            VersionCombo.ItemsSource = _releases;
-            VersionCombo.SelectedItem = _selected;
+            VersionList.ItemsSource = _releases;
+            VersionList.SelectedItem = _selected;
+            VersionList.ScrollIntoView(_selected);
             VersionText.Text = $"You are running v{updateService.CurrentVersion}. Choose a compatible beta to install or roll back to.";
         }
         else
@@ -47,9 +49,9 @@ public partial class UpdateWindow : Window
         ApplySelectedRelease();
     }
 
-    private void VersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void VersionList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (VersionCombo.SelectedItem is UpdateInfo info)
+        if (VersionList.SelectedItem is UpdateInfo info)
         {
             _selected = info;
             ApplySelectedRelease();
@@ -67,25 +69,25 @@ public partial class UpdateWindow : Window
             InstallButton.IsEnabled = false;
             InstallButton.Content = "Already installed";
             StatusText.Text = "This is the version you are running.";
-            StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             return;
         }
 
         if (_selected.RequiresManualReinstall(_updateService.CurrentVersion))
         {
             InstallButton.IsEnabled = true;
-            InstallButton.Content = "Open GitHub Releases";
+            InstallButton.Content = "Open GitHub releases";
             StatusText.Text =
                 $"This version requires at least v{_selected.MinUpdateFrom} for in-app update. " +
                 $"You are on v{_updateService.CurrentVersion}. Uninstall the current app, then download and install v{_selected.Version} from GitHub.";
-            StatusText.Foreground = System.Windows.Media.Brushes.DarkOrange;
+            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
             return;
         }
 
         InstallButton.IsEnabled = true;
-        InstallButton.Content = _selected.IsOlder ? "Download and Downgrade" : "Download and Install";
+        InstallButton.Content = _selected.IsOlder ? "Download and downgrade" : "Download and install";
         StatusText.Text = "";
-        StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
     }
 
     private static string StripReleaseMarkers(string notes)
@@ -122,7 +124,7 @@ public partial class UpdateWindow : Window
 
         if (_selected.IsOlder)
         {
-            var confirm = System.Windows.MessageBox.Show(
+            var confirm = AppDialog.Show(
                 $"Install older beta v{_selected.Version}?\n\n" +
                 "Settings unknown to that build may be dropped the next time it saves config. " +
                 "Use this for testing rollbacks only.",
@@ -136,9 +138,9 @@ public partial class UpdateWindow : Window
 
         LaterButton.IsEnabled = false;
         InstallButton.IsEnabled = false;
-        VersionCombo.IsEnabled = false;
+        VersionList.IsEnabled = false;
         DownloadProgress.Visibility = Visibility.Visible;
-        StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         StatusText.Text = _selected.IsOlder ? "Downloading older build..." : "Downloading update...";
 
         _cts = new CancellationTokenSource();
@@ -157,20 +159,20 @@ public partial class UpdateWindow : Window
         {
             StatusText.Text = "Download cancelled.";
             LaterButton.IsEnabled = true;
-            VersionCombo.IsEnabled = true;
+            VersionList.IsEnabled = true;
             ApplySelectedRelease();
             DownloadProgress.Visibility = Visibility.Collapsed;
         }
         catch (Exception ex)
         {
             StatusText.Text = "Download failed.";
-            System.Windows.MessageBox.Show(
+            AppDialog.Show(
                 $"Could not download the update:\n\n{ex.Message}",
                 "Update Failed",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             LaterButton.IsEnabled = true;
-            VersionCombo.IsEnabled = true;
+            VersionList.IsEnabled = true;
             ApplySelectedRelease();
             DownloadProgress.Visibility = Visibility.Collapsed;
         }

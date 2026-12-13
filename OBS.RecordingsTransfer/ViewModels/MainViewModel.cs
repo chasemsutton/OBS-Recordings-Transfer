@@ -1,20 +1,49 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Forms;
 using System.Windows.Input;
+using System.Windows.Shell;
+using OBS.RecordingsTransfer.Converters;
 using OBS.RecordingsTransfer.Models;
 using OBS.RecordingsTransfer.Services;
 using OBS.RecordingsTransfer.Views;
 
 namespace OBS.RecordingsTransfer.ViewModels;
 
+public enum StatusKind
+{
+    Idle,
+    Active,
+    Watching,
+    Warning,
+    Error
+}
+
+public enum PrimaryActionKind
+{
+    Run,
+    Cancel,
+    Stop,
+    KeepOpen
+}
+
 public class MainViewModel : ViewModelBase
 {
+    public const string AppTitle = "OBS Recordings Transfer";
+
+    /// <summary>The main queue shows today plus the previous 28 days (4 weeks + 1 day); older entries live in History.</summary>
+    public const int RecentHistoryDays = 28;
+
+    private const int MaxLogEntries = 5000;
+
     private static readonly HashSet<string> AutoSaveProperties = new(StringComparer.Ordinal)
     {
         nameof(SourcePath),
@@ -33,7 +62,8 @@ public class MainViewModel : ViewModelBase
         nameof(CheckForUpdatesOnStartup),
         nameof(UpdateChannelName),
         nameof(SkipDestinationYearWarning),
-        nameof(ShowSettingsPanel)
+        nameof(ShowSettingsPanel),
+        nameof(ThemePreference)
     };
 
     private static readonly HashSet<string> QueueRefreshProperties = new(StringComparer.Ordinal)
@@ -79,14 +109,15 @@ public class MainViewModel : ViewModelBase
     private bool _checkForUpdatesOnStartup = true;
     private string _updateChannelName = "Stable";
     private bool _skipDestinationYearWarning;
+    private AppTheme _themePreference = AppTheme.System;
     private bool _isRunning;
     private bool _isCheckingForUpdates;
     private string _statusText = "Ready";
-    private string _logText = "";
     private int _detectedCount;
     private int _movedCount;
     private int _deletedCount;
     private int _leftCount;
+    private bool _hasRunResult;
     private bool _isLoadingSettings;
     private CancellationTokenSource? _autoSaveCts;
     private bool _isAutoCloseCountdownActive;
@@ -94,6 +125,36 @@ public class MainViewModel : ViewModelBase
     private bool _isAutoStartCountdownActive;
     private string _autoStartCountdownText = "";
     private double _autoStartCountdownProgress;
+    private bool _isActivityTabSelected;
+    private string? _destinationIssue;
+
+    // Status presentation
+    private string _statusHeadline = "Ready";
+    private StatusKind _statusKind = StatusKind.Idle;
+    private PrimaryActionKind _primaryActionKind = PrimaryActionKind.Run;
+    private bool _lastRunFailed;
+
+    // Aggregate progress for the current run (drives the overview bar, window title and taskbar).
+    private AppSettings? _runSettings;
+    private long _runCompletedBytes;
+    private readonly HashSet<string> _runFinishedNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Stopwatch _speedClock = new();
+    private double _speedSampleSeconds = -1;
+    private long _speedSampleBytes;
+    private double _bytesPerSecond;
+    private bool _isShowingTransferError;
+    private bool _showOverallProgress;
+    private bool _isOverallIndeterminate;
+    private double _overallProgress;
+    private string _overallProgressText = "";
+    private string _overallDetailText = "";
+    private TaskbarItemProgressState _taskbarProgressState = TaskbarItemProgressState.None;
+    private double _taskbarProgressValue;
+    private string _windowTitle = AppTitle;
+
+    // History
+    private HashSet<string> _activeSkipNames = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _recentHistoryAnchor = DateTime.Today;
 
     public MainViewModel()
     {
@@ -101,12 +162,23 @@ public class MainViewModel : ViewModelBase
         _loggingService = new LoggingService();
         _transferService = new TransferService(_loggingService);
         _updateService = new UpdateService();
-        _loggingService.LogMessage += message => AppendLog(message);
+        // Transfer log lines reach the activity log through the progress callback (in order, on the UI thread).
+        // Subscribing to LoggingService.LogMessage as well used to append every line twice.
 
         AppVersion = $"v{_updateService.CurrentVersion}";
 
-        TransferItems = new ObservableCollection<TransferActionViewModel>();
+        ActiveItems = new ObservableCollection<TransferActionViewModel>();
+        ActiveItems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasActiveItems));
+            OnPropertyChanged(nameof(ActiveCountText));
+        };
+        LogEntries = new ObservableCollection<LogEntry>();
         UpdateChannels = new ObservableCollection<string> { "Stable", "Beta" };
+
+        HistoryItems = new ObservableCollection<HistoryItemViewModel>(
+            TransferHistoryStore.LoadAll().Select(e => new HistoryItemViewModel(e)));
+        RecentHistoryView = CreateHistoryView(HistoryItems, o => IsRecentHistoryVisible((HistoryItemViewModel)o));
 
         PropertyChanged += (_, e) =>
         {
@@ -139,33 +211,79 @@ public class MainViewModel : ViewModelBase
                     _ = RunTransferAsync();
             },
             _ => true);
-        BrowseSourceCommand = new RelayCommand(_ => BrowseFolder(path => SourcePath = path));
-        BrowseDestinationCommand = new RelayCommand(_ => BrowseFolder(path => DestinationPath = path));
-        ClearLogCommand = new RelayCommand(_ => LogText = "");
+        BrowseSourceCommand = new RelayCommand(_ => BrowseFolder(SourcePath, path => SourcePath = path));
+        BrowseDestinationCommand = new RelayCommand(_ => BrowseFolder(DestinationPath, path => DestinationPath = path));
+        OpenSourceFolderCommand = new RelayCommand(_ => ShellService.OpenFolder(SourcePath), _ => Directory.Exists(SourcePath));
+        OpenDestinationFolderCommand = new RelayCommand(_ => ShellService.OpenFolder(DestinationPath), _ => Directory.Exists(DestinationPath));
+        ClearLogCommand = new RelayCommand(_ => LogEntries.Clear());
+        CopyLogCommand = new RelayCommand(_ => CopyLog(), _ => LogEntries.Count > 0);
         OpenLogFolderCommand = new RelayCommand(_ => OpenLogFolder());
         CheckForUpdatesCommand = new RelayCommand(_ => _ = CheckForUpdatesAsync(manual: true), _ => !IsCheckingForUpdates);
         ToggleSettingsPanelCommand = new RelayCommand(_ => ShowSettingsPanel = !ShowSettingsPanel);
+        ShowHistoryCommand = new RelayCommand(_ => RequestShowHistory?.Invoke());
+        ShowQueueTabCommand = new RelayCommand(_ => IsActivityTabSelected = false);
+
+        UpdateStatusPresentation();
     }
 
     public event Action<bool>? SettingsPanelVisibilityChanged;
+    public event Action? RequestClose;
+    public event Action? RequestShowHistory;
 
     public string AppVersion { get; }
-    public ObservableCollection<TransferActionViewModel> TransferItems { get; }
+    public ObservableCollection<TransferActionViewModel> ActiveItems { get; }
+    public ObservableCollection<HistoryItemViewModel> HistoryItems { get; }
+    public ObservableCollection<LogEntry> LogEntries { get; }
     public ObservableCollection<string> UpdateChannels { get; }
 
-    public event Action? RequestClose;
+    /// <summary>Finished work from the last 4 weeks (+1 day), grouped by day, newest first.</summary>
+    public ListCollectionView RecentHistoryView { get; }
+
+    public bool HasActiveItems => ActiveItems.Count > 0;
+    public string ActiveCountText => ActiveItems.Count.ToString();
+    public bool HasRecentHistory => RecentHistoryView.Count > 0;
+    public int TotalHistoryCount => HistoryItems.Count;
+    public string FullHistoryButtonText => HistoryItems.Count > RecentHistoryView.Count
+        ? $"View full history ({HistoryItems.Count:N0})"
+        : "View full history";
+
+    #region Settings
 
     public string SourcePath
     {
         get => _sourcePath;
-        set => SetProperty(ref _sourcePath, value);
+        set
+        {
+            if (SetProperty(ref _sourcePath, value))
+                OnPropertyChanged(nameof(SourceDisplay));
+        }
     }
 
     public string DestinationPath
     {
         get => _destinationPath;
-        set => SetProperty(ref _destinationPath, value);
+        set
+        {
+            if (SetProperty(ref _destinationPath, value))
+                OnPropertyChanged(nameof(DestinationDisplay));
+        }
     }
+
+    public string SourceDisplay => string.IsNullOrWhiteSpace(SourcePath) ? "Not set" : SourcePath;
+    public string DestinationDisplay => string.IsNullOrWhiteSpace(DestinationPath) ? "Not set — choose one in Settings" : DestinationPath;
+
+    /// <summary>Short problem label shown next to the destination (null when it is fine).</summary>
+    public string? DestinationIssue
+    {
+        get => _destinationIssue;
+        private set
+        {
+            if (SetProperty(ref _destinationIssue, value))
+                OnPropertyChanged(nameof(HasDestinationIssue));
+        }
+    }
+
+    public bool HasDestinationIssue => !string.IsNullOrEmpty(DestinationIssue);
 
     public int MaxFileAgeDays
     {
@@ -226,12 +344,7 @@ public class MainViewModel : ViewModelBase
             if (!SetProperty(ref _transferMode, value))
                 return;
 
-            OnPropertyChanged(nameof(IsTransferModeNone));
-            OnPropertyChanged(nameof(IsTransferModeAutoStart));
-            OnPropertyChanged(nameof(IsTransferModeContinuous));
-            OnPropertyChanged(nameof(IsContinuousMode));
-            OnPropertyChanged(nameof(ShowStopTransferButton));
-            CommandManager.InvalidateRequerySuggested();
+            RaiseTransferModeChanged();
 
             if (_isLoadingSettings)
                 return;
@@ -273,6 +386,13 @@ public class MainViewModel : ViewModelBase
 
     public bool IsContinuousMode => TransferMode == TransferMode.Continuous;
 
+    public string TransferModeDescription => TransferMode switch
+    {
+        TransferMode.AutoStart => "Runs one transfer shortly after the app opens, then stops.",
+        TransferMode.Continuous => "Keeps watching and moves recordings as soon as OBS finishes them.",
+        _ => "Transfers only run when you press Run transfer."
+    };
+
     public bool ShowStopTransferButton =>
         (IsRunning || IsContinuousMode)
         && !IsAutoStartCountdownActive
@@ -305,8 +425,69 @@ public class MainViewModel : ViewModelBase
     public string UpdateChannelName
     {
         get => _updateChannelName;
-        set => SetProperty(ref _updateChannelName, value);
+        set
+        {
+            if (SetProperty(ref _updateChannelName, value))
+            {
+                OnPropertyChanged(nameof(IsUpdateChannelStable));
+                OnPropertyChanged(nameof(IsUpdateChannelBeta));
+            }
+        }
     }
+
+    public bool IsUpdateChannelStable
+    {
+        get => ParseUpdateChannel() == UpdateChannel.Stable;
+        set { if (value) UpdateChannelName = UpdateChannel.Stable.ToString(); }
+    }
+
+    public bool IsUpdateChannelBeta
+    {
+        get => ParseUpdateChannel() == UpdateChannel.Beta;
+        set { if (value) UpdateChannelName = UpdateChannel.Beta.ToString(); }
+    }
+
+    public bool SkipDestinationYearWarning
+    {
+        get => _skipDestinationYearWarning;
+        set => SetProperty(ref _skipDestinationYearWarning, value);
+    }
+
+    public AppTheme ThemePreference
+    {
+        get => _themePreference;
+        set
+        {
+            if (!SetProperty(ref _themePreference, value))
+                return;
+            OnPropertyChanged(nameof(IsThemeSystem));
+            OnPropertyChanged(nameof(IsThemeLight));
+            OnPropertyChanged(nameof(IsThemeDark));
+            ThemeManager.Apply(value);
+        }
+    }
+
+    public bool IsThemeSystem
+    {
+        get => ThemePreference == AppTheme.System;
+        set { if (value) ThemePreference = AppTheme.System; }
+    }
+
+    public bool IsThemeLight
+    {
+        get => ThemePreference == AppTheme.Light;
+        set { if (value) ThemePreference = AppTheme.Light; }
+    }
+
+    public bool IsThemeDark
+    {
+        get => ThemePreference == AppTheme.Dark;
+        set { if (value) ThemePreference = AppTheme.Dark; }
+    }
+
+    #endregion
+
+    #region State
 
     public bool IsCheckingForUpdates
     {
@@ -327,6 +508,8 @@ public class MainViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(ShowStopTransferButton));
                 CommandManager.InvalidateRequerySuggested();
+                UpdateStatusPresentation();
+                UpdateOverallProgress();
             }
         }
     }
@@ -334,8 +517,67 @@ public class MainViewModel : ViewModelBase
     public string StatusText
     {
         get => _statusText;
-        set => SetProperty(ref _statusText, value);
+        set
+        {
+            if (SetProperty(ref _statusText, value))
+                OnPropertyChanged(nameof(StatusDetail));
+        }
     }
+
+    public string StatusHeadline
+    {
+        get => _statusHeadline;
+        private set
+        {
+            if (SetProperty(ref _statusHeadline, value))
+                OnPropertyChanged(nameof(StatusDetail));
+        }
+    }
+
+    /// <summary>Secondary status line under the headline; hidden when it would just repeat it.</summary>
+    public string StatusDetail => string.Equals(StatusText, StatusHeadline, StringComparison.OrdinalIgnoreCase) ? "" : StatusText;
+
+    public StatusKind StatusKind
+    {
+        get => _statusKind;
+        private set
+        {
+            if (SetProperty(ref _statusKind, value))
+                OnPropertyChanged(nameof(IsStatusPulsing));
+        }
+    }
+
+    /// <summary>The status dot pulses while the app is actively working or watching.</summary>
+    public bool IsStatusPulsing => StatusKind is StatusKind.Active or StatusKind.Watching;
+
+    public PrimaryActionKind PrimaryActionKind
+    {
+        get => _primaryActionKind;
+        private set
+        {
+            if (SetProperty(ref _primaryActionKind, value))
+            {
+                OnPropertyChanged(nameof(PrimaryActionText));
+                OnPropertyChanged(nameof(PrimaryActionGlyph));
+            }
+        }
+    }
+
+    public string PrimaryActionText => PrimaryActionKind switch
+    {
+        PrimaryActionKind.KeepOpen => "Keep app open",
+        PrimaryActionKind.Cancel => "Cancel auto-start",
+        PrimaryActionKind.Stop => IsContinuousMode ? "Stop watching" : "Stop transfer",
+        _ => "Run transfer"
+    };
+
+    public string PrimaryActionGlyph => PrimaryActionKind switch
+    {
+        PrimaryActionKind.KeepOpen => "",
+        PrimaryActionKind.Cancel => "",
+        PrimaryActionKind.Stop => "",
+        _ => ""
+    };
 
     public bool IsAutoCloseCountdownActive
     {
@@ -344,9 +586,9 @@ public class MainViewModel : ViewModelBase
         {
             if (SetProperty(ref _isAutoCloseCountdownActive, value))
             {
-                OnPropertyChanged(nameof(TransferPrimaryButtonText));
                 OnPropertyChanged(nameof(ShowStopTransferButton));
                 CommandManager.InvalidateRequerySuggested();
+                UpdateStatusPresentation();
             }
         }
     }
@@ -358,13 +600,13 @@ public class MainViewModel : ViewModelBase
         {
             if (SetProperty(ref _showSettingsPanel, value))
             {
-                OnPropertyChanged(nameof(SettingsToggleButtonText));
+                OnPropertyChanged(nameof(SettingsToggleToolTip));
                 SettingsPanelVisibilityChanged?.Invoke(value);
             }
         }
     }
 
-    public string SettingsToggleButtonText => ShowSettingsPanel ? "Hide Settings" : "Show Settings";
+    public string SettingsToggleToolTip => ShowSettingsPanel ? "Hide settings" : "Show settings";
 
     public bool IsAutoStartCountdownActive
     {
@@ -373,9 +615,9 @@ public class MainViewModel : ViewModelBase
         {
             if (SetProperty(ref _isAutoStartCountdownActive, value))
             {
-                OnPropertyChanged(nameof(TransferPrimaryButtonText));
                 OnPropertyChanged(nameof(ShowStopTransferButton));
                 CommandManager.InvalidateRequerySuggested();
+                UpdateStatusPresentation();
             }
         }
     }
@@ -392,15 +634,20 @@ public class MainViewModel : ViewModelBase
         set => SetProperty(ref _autoStartCountdownProgress, value);
     }
 
-    public string TransferPrimaryButtonText =>
-        IsAutoCloseCountdownActive ? "Cancel (keep open)"
-        : IsAutoStartCountdownActive ? "Cancel"
-        : "Run Transfer";
-
-    public string LogText
+    public bool IsActivityTabSelected
     {
-        get => _logText;
-        set => SetProperty(ref _logText, value);
+        get => _isActivityTabSelected;
+        set
+        {
+            if (SetProperty(ref _isActivityTabSelected, value))
+                OnPropertyChanged(nameof(IsQueueTabSelected));
+        }
+    }
+
+    public bool IsQueueTabSelected
+    {
+        get => !IsActivityTabSelected;
+        set => IsActivityTabSelected = !value;
     }
 
     public int DetectedCount
@@ -427,14 +674,80 @@ public class MainViewModel : ViewModelBase
         set => SetProperty(ref _leftCount, value);
     }
 
+    /// <summary>True once a transfer has finished in this session (shows the last-run counters).</summary>
+    public bool HasRunResult
+    {
+        get => _hasRunResult;
+        set => SetProperty(ref _hasRunResult, value);
+    }
+
+    #endregion
+
+    #region Overall progress / taskbar
+
+    public bool ShowOverallProgress
+    {
+        get => _showOverallProgress;
+        private set => SetProperty(ref _showOverallProgress, value);
+    }
+
+    public bool IsOverallIndeterminate
+    {
+        get => _isOverallIndeterminate;
+        private set => SetProperty(ref _isOverallIndeterminate, value);
+    }
+
+    public double OverallProgress
+    {
+        get => _overallProgress;
+        private set => SetProperty(ref _overallProgress, value);
+    }
+
+    public string OverallProgressText
+    {
+        get => _overallProgressText;
+        private set => SetProperty(ref _overallProgressText, value);
+    }
+
+    public string OverallDetailText
+    {
+        get => _overallDetailText;
+        private set => SetProperty(ref _overallDetailText, value);
+    }
+
+    public TaskbarItemProgressState TaskbarProgressState
+    {
+        get => _taskbarProgressState;
+        private set => SetProperty(ref _taskbarProgressState, value);
+    }
+
+    public double TaskbarProgressValue
+    {
+        get => _taskbarProgressValue;
+        private set => SetProperty(ref _taskbarProgressValue, value);
+    }
+
+    public string WindowTitle
+    {
+        get => _windowTitle;
+        private set => SetProperty(ref _windowTitle, value);
+    }
+
+    #endregion
+
     public ICommand RunTransferCommand { get; }
     public ICommand TransferPrimaryCommand { get; }
     public ICommand BrowseSourceCommand { get; }
     public ICommand BrowseDestinationCommand { get; }
+    public ICommand OpenSourceFolderCommand { get; }
+    public ICommand OpenDestinationFolderCommand { get; }
     public ICommand ClearLogCommand { get; }
+    public ICommand CopyLogCommand { get; }
     public ICommand OpenLogFolderCommand { get; }
     public ICommand CheckForUpdatesCommand { get; }
     public ICommand ToggleSettingsPanelCommand { get; }
+    public ICommand ShowHistoryCommand { get; }
+    public ICommand ShowQueueTabCommand { get; }
 
     public async Task InitializeAsync()
     {
@@ -486,6 +799,69 @@ public class MainViewModel : ViewModelBase
         }
     }
 
+    #region History
+
+    public static ListCollectionView CreateHistoryView(ObservableCollection<HistoryItemViewModel> source, Predicate<object> filter)
+    {
+        var view = new ListCollectionView(source) { Filter = filter };
+        view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(HistoryItemViewModel.Day))
+        {
+            CustomSort = DayGroupComparer.NewestFirst
+        });
+        return view;
+    }
+
+    private bool IsRecentHistoryVisible(HistoryItemViewModel item)
+    {
+        if (item.Day < _recentHistoryAnchor.AddDays(-RecentHistoryDays))
+            return false;
+
+        // A file that keeps getting skipped (already at destination) is still listed in the queue above;
+        // don't repeat it in the completed list.
+        return !(item.Outcome == HistoryOutcome.Skipped && _activeSkipNames.Contains(item.FileName));
+    }
+
+    private void RefreshRecentHistory()
+    {
+        _recentHistoryAnchor = DateTime.Today;
+        RecentHistoryView.Refresh();
+        RaiseHistoryCountsChanged();
+    }
+
+    private void RaiseHistoryCountsChanged()
+    {
+        OnPropertyChanged(nameof(HasRecentHistory));
+        OnPropertyChanged(nameof(TotalHistoryCount));
+        OnPropertyChanged(nameof(FullHistoryButtonText));
+    }
+
+    private void AddHistoryEntry(TransferHistoryEntry entry)
+    {
+        if (entry.Status == TransferActionStatus.Skipped)
+        {
+            // Files left in the source (already at destination) are re-skipped on every run; record them once.
+            var previous = HistoryItems.FirstOrDefault(h => string.Equals(h.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase));
+            if (previous != null
+                && previous.Entry.Status == TransferActionStatus.Skipped
+                && string.Equals(previous.Entry.Message, entry.Message, StringComparison.Ordinal))
+                return;
+        }
+
+        TransferHistoryStore.Append(entry);
+        HistoryItems.Insert(0, new HistoryItemViewModel(entry));
+        RaiseHistoryCountsChanged();
+    }
+
+    public void ClearHistory()
+    {
+        TransferHistoryStore.Clear();
+        HistoryItems.Clear();
+        RaiseHistoryCountsChanged();
+        AppendLog("Transfer history cleared.");
+    }
+
+    #endregion
+
     private void StartQueueRefreshLoop()
     {
         _queueRefreshCts?.Cancel();
@@ -503,6 +879,10 @@ public class MainViewModel : ViewModelBase
                 await Task.Delay(QueueRefreshIntervalMs, token);
                 if (_isClosing)
                     continue;
+
+                // Roll the 4-week window (and the "Today"/"Yesterday" labels) over at midnight.
+                if (DateTime.Today != _recentHistoryAnchor)
+                    RefreshRecentHistory();
 
                 try
                 {
@@ -586,6 +966,8 @@ public class MainViewModel : ViewModelBase
         if (_isClosing)
             return;
 
+        SetDestinationIssue(status);
+
         if (status == DestinationReachabilityStatus.NotConfigured)
         {
             _lastDestinationExistsStatus = DestinationReachabilityStatus.NotConfigured;
@@ -614,6 +996,7 @@ public class MainViewModel : ViewModelBase
         if (string.IsNullOrWhiteSpace(path))
         {
             _lastDestinationExistsStatus = DestinationReachabilityStatus.NotConfigured;
+            SetDestinationIssue(DestinationReachabilityStatus.NotConfigured);
             return;
         }
 
@@ -625,12 +1008,27 @@ public class MainViewModel : ViewModelBase
         var previous = _lastDestinationExistsStatus;
         _lastDestinationExistsStatus = status;
 
+        // A plain existence check can't see write permission; keep a known permission problem visible.
+        if (status != DestinationReachabilityStatus.Reachable || DestinationIssue != "No write access")
+            SetDestinationIssue(status);
+
         if (!alertOnTransition
             || status != DestinationReachabilityStatus.Unreachable
             || previous is not (DestinationReachabilityStatus.Reachable or DestinationReachabilityStatus.NoWritePermission))
             return;
 
         ShowDestinationReachabilityAlert(DestinationReachabilityStatus.Unreachable, path);
+    }
+
+    private void SetDestinationIssue(DestinationReachabilityStatus status)
+    {
+        var issue = status switch
+        {
+            DestinationReachabilityStatus.Unreachable => "Unreachable",
+            DestinationReachabilityStatus.NoWritePermission => "No write access",
+            _ => null
+        };
+        RunOnUi(() => DestinationIssue = issue);
     }
 
     private void ShowDestinationReachabilityAlert(DestinationReachabilityStatus status, string path)
@@ -649,18 +1047,10 @@ public class MainViewModel : ViewModelBase
             ? $"Destination write permission error: {path}"
             : $"Destination folder unreachable: {path}";
 
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher == null || dispatcher.CheckAccess())
+        RunOnUi(() =>
         {
             AppendLog(logLine);
-            System.Windows.MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        dispatcher.Invoke(() =>
-        {
-            AppendLog(logLine);
-            System.Windows.MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
         });
     }
 
@@ -691,7 +1081,7 @@ public class MainViewModel : ViewModelBase
                 return;
 
             // While a transfer is running, merge the plan into the queue without wiping
-            // in-progress progress or completed history (and add newly appeared files).
+            // in-progress progress (and add newly appeared files).
             if (IsRunning)
                 MergeQueueFromPlanWhileRunning(plan);
             else
@@ -711,7 +1101,7 @@ public class MainViewModel : ViewModelBase
         foreach (var fileName in _transferService.RemuxTracker.ConsumeIncompleteAlerts())
         {
             AppendLog($"Remux index (moov) not found yet — still waiting: {fileName}");
-            System.Windows.MessageBox.Show(
+            AppDialog.Show(
                 $"\"{fileName}\" has had a stable size for a while, but no remux index (moov) has been detected yet.\n\n" +
                 "It will stay as waiting for successful remux. Other ready files will transfer first.",
                 "Remux Not Ready Yet",
@@ -727,7 +1117,7 @@ public class MainViewModel : ViewModelBase
 
         AppendLog(
             $"Source drive low on space ({availableGb:0.##} GB free; minimum {minGb:0.##} GB) and no MKV files meet deletion criteria.");
-        System.Windows.MessageBox.Show(
+        AppDialog.Show(
             $"The source drive is below the minimum free space ({minGb:0.##} GB).\n\n" +
             $"About {availableGb:0.##} GB is free, and no MKV files currently meet the deletion criteria " +
             "(age and matching MP4).\n\n" +
@@ -750,126 +1140,125 @@ public class MainViewModel : ViewModelBase
     {
         plan = OrderPlanForAction(plan);
 
-        var history = TransferItems
-            .Where(i => i.IsHistoryItem)
-            .OrderByDescending(i => i.CompletedAt ?? DateTime.MinValue)
-            .ToList();
-
-        var active = TransferItems
-            .Where(i => !i.IsHistoryItem)
-            .ToList();
-
-        if (!logToActivity && ActivePlansMatch(active, plan))
+        if (!logToActivity && ActivePlansMatch(ActiveItems, plan))
+        {
+            // Same work, but sizes can still grow while OBS is remuxing.
+            for (var i = 0; i < plan.Count; i++)
+                ActiveItems[i].ApplyPlan(plan[i]);
             return;
+        }
 
-        var planNames = new HashSet<string>(
-            plan.Select(p => p.FileName),
-            StringComparer.OrdinalIgnoreCase);
+        // Reuse existing rows so the list doesn't flicker or lose its scroll position.
+        var reusable = ActiveItems
+            .Where(i => !i.IsInProgress)
+            .GroupBy(i => i.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        TransferItems.Clear();
-
+        var next = new List<TransferActionViewModel>(plan.Count);
         foreach (var planItem in plan)
         {
-            TransferItems.Add(new TransferActionViewModel(planItem));
+            if (reusable.Remove(planItem.FileName, out var existing))
+            {
+                existing.ApplyPlan(planItem);
+                next.Add(existing);
+            }
+            else
+            {
+                next.Add(new TransferActionViewModel(planItem));
+            }
+
             if (logToActivity)
                 AppendLog($"Planned: {planItem.Description}");
         }
 
-        foreach (var item in history)
-        {
-            // Keep finished work under new files; drop if the same name is active again.
-            if (planNames.Contains(item.FileName))
-                continue;
-            TransferItems.Add(item);
-        }
+        SyncActiveItems(next);
 
         if (plan.Count == 0 && logToActivity)
             AppendLog("No file actions planned.");
     }
 
     /// <summary>
-    /// While a transfer is running: update pending rows, revive remux skips, and insert
-    /// newly detected files — without resetting in-progress progress or history.
-    /// Active rows follow transfer order; completed history is newest-first under them.
+    /// While a transfer is running: update pending rows and insert newly detected files —
+    /// without resetting in-progress progress. Active rows follow transfer order.
     /// </summary>
     private void MergeQueueFromPlanWhileRunning(List<TransferActionPlan> plan)
     {
-        plan = OrderPlanForAction(plan);
+        // Files finished in this run already have a history row; a stale scan must not re-queue them.
+        plan = OrderPlanForAction(plan)
+            .Where(p => !_runFinishedNames.Contains(p.FileName))
+            .ToList();
 
-        var planNames = new HashSet<string>(
-            plan.Select(p => p.FileName),
-            StringComparer.OrdinalIgnoreCase);
+        var planNames = new HashSet<string>(plan.Select(p => p.FileName), StringComparer.OrdinalIgnoreCase);
 
-        var reusable = TransferItems
-            .Where(i => !i.IsHistoryItem || i.Status == TransferActionStatus.Skipped)
+        var existingByName = ActiveItems
             .GroupBy(i => i.FileName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderByDescending(i => i.Status == TransferActionStatus.InProgress)
-                    .ThenByDescending(i => i.Status == TransferActionStatus.Pending)
-                    .First(),
+                g => g.OrderByDescending(i => i.IsInProgress).First(),
                 StringComparer.OrdinalIgnoreCase);
 
-        var history = TransferItems
-            .Where(i => i.IsHistoryItem && i.Status != TransferActionStatus.Skipped)
-            .OrderByDescending(i => i.CompletedAt ?? DateTime.MinValue)
+        var inProgressOrphans = ActiveItems
+            .Where(i => i.IsInProgress && !planNames.Contains(i.FileName))
             .ToList();
 
-        var inProgressOrphans = TransferItems
-            .Where(i => i.Status == TransferActionStatus.InProgress && !planNames.Contains(i.FileName))
-            .ToList();
-
-        var nextActive = new List<TransferActionViewModel>();
-
+        var next = new List<TransferActionViewModel>();
         foreach (var planItem in plan)
         {
-            if (reusable.TryGetValue(planItem.FileName, out var existing))
+            if (existingByName.Remove(planItem.FileName, out var existing))
             {
-                if (existing.Status == TransferActionStatus.InProgress)
-                {
-                    if (!nextActive.Contains(existing))
-                        nextActive.Add(existing);
-                    continue;
-                }
-
-                if (existing.Status == TransferActionStatus.Skipped)
-                {
-                    existing.Status = TransferActionStatus.Pending;
-                    existing.CompletedAt = null;
-                    existing.Progress = 0;
-                    existing.ProgressText = "";
-                }
-
-                if (existing.Status == TransferActionStatus.Pending)
-                {
-                    existing.ActionType = planItem.ActionType;
-                    existing.Label = planItem.Description;
-                    if (!nextActive.Contains(existing))
-                        nextActive.Add(existing);
-                    continue;
-                }
+                if (!existing.IsInProgress)
+                    existing.ApplyPlan(planItem);
+                next.Add(existing);
+                continue;
             }
 
-            nextActive.Add(new TransferActionViewModel(planItem));
+            next.Add(new TransferActionViewModel(planItem));
         }
 
         // Current work not in the plan anymore (e.g. mid-copy) stays among active tasks.
-        foreach (var orphan in inProgressOrphans)
+        for (var i = inProgressOrphans.Count - 1; i >= 0; i--)
         {
-            if (!nextActive.Contains(orphan))
-                nextActive.Insert(0, orphan);
+            if (!next.Contains(inProgressOrphans[i]))
+                next.Insert(0, inProgressOrphans[i]);
         }
 
-        TransferItems.Clear();
-        foreach (var item in nextActive)
-            TransferItems.Add(item);
+        SyncActiveItems(next);
+        UpdateOverallProgress();
+    }
 
-        foreach (var item in history)
+    /// <summary>Applies the target order with minimal collection changes (no clear/re-add flicker).</summary>
+    private void SyncActiveItems(IReadOnlyList<TransferActionViewModel> target)
+    {
+        var targetSet = new HashSet<TransferActionViewModel>(target);
+        for (var i = ActiveItems.Count - 1; i >= 0; i--)
         {
-            if (planNames.Contains(item.FileName))
-                continue;
-            TransferItems.Add(item);
+            if (!targetSet.Contains(ActiveItems[i]))
+                ActiveItems.RemoveAt(i);
         }
+
+        for (var i = 0; i < target.Count; i++)
+        {
+            var current = ActiveItems.IndexOf(target[i]);
+            if (current == -1)
+                ActiveItems.Insert(i, target[i]);
+            else if (current != i)
+                ActiveItems.Move(current, i);
+        }
+
+        OnActiveItemsChanged();
+    }
+
+    private void OnActiveItemsChanged()
+    {
+        var skipNames = new HashSet<string>(
+            ActiveItems.Where(i => i.ActionType == TransferActionType.Skip).Select(i => i.FileName),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (skipNames.SetEquals(_activeSkipNames))
+            return;
+
+        _activeSkipNames = skipNames;
+        RefreshRecentHistory();
     }
 
     /// <summary>
@@ -885,23 +1274,6 @@ public class MainViewModel : ViewModelBase
             _ => 4
         }).ToList();
 
-    /// <summary>
-    /// Moves a just-finished item below all upcoming work and above older completed items.
-    /// </summary>
-    private void MoveFinishedItemToHistoryTop(TransferActionViewModel item)
-    {
-        if (!TransferItems.Contains(item))
-            return;
-
-        TransferItems.Remove(item);
-
-        var insertAt = 0;
-        while (insertAt < TransferItems.Count && !TransferItems[insertAt].IsHistoryItem)
-            insertAt++;
-
-        TransferItems.Insert(insertAt, item);
-    }
-
     private static bool ActivePlansMatch(IReadOnlyList<TransferActionViewModel> active, List<TransferActionPlan> plan)
     {
         if (active.Count != plan.Count)
@@ -913,7 +1285,8 @@ public class MainViewModel : ViewModelBase
             var item = plan[i];
             if (!string.Equals(existing.FileName, item.FileName, StringComparison.OrdinalIgnoreCase)
                 || existing.ActionType != item.ActionType
-                || existing.Label != item.Description)
+                || existing.Label != item.Description
+                || existing.IsInProgress)
                 return false;
         }
 
@@ -932,7 +1305,7 @@ public class MainViewModel : ViewModelBase
         {
             for (var remaining = totalSeconds; remaining > 0; remaining--)
             {
-                AutoStartCountdownText = $"Transfer starting in {remaining} second{(remaining == 1 ? "" : "s")}...";
+                AutoStartCountdownText = $"Transfer starting in {remaining} second{(remaining == 1 ? "" : "s")}…";
                 AutoStartCountdownProgress = (totalSeconds - remaining) / (double)totalSeconds;
                 await Task.Delay(1000, token);
             }
@@ -1007,6 +1380,7 @@ public class MainViewModel : ViewModelBase
             UpdateChannelName = settings.UpdateChannel.ToString();
             SkipDestinationYearWarning = settings.SkipDestinationYearWarning;
             ShowSettingsPanel = settings.ShowSettingsPanel;
+            ThemePreference = settings.Theme;
         }
         finally
         {
@@ -1014,12 +1388,6 @@ public class MainViewModel : ViewModelBase
         }
 
         WindowsStartupService.Apply(StartWithWindows);
-    }
-
-    public bool SkipDestinationYearWarning
-    {
-        get => _skipDestinationYearWarning;
-        set => SetProperty(ref _skipDestinationYearWarning, value);
     }
 
     private void ScheduleAutoSave()
@@ -1078,7 +1446,8 @@ public class MainViewModel : ViewModelBase
         CheckForUpdatesOnStartup = CheckForUpdatesOnStartup,
         UpdateChannel = ParseUpdateChannel(),
         SkipDestinationYearWarning = SkipDestinationYearWarning,
-        ShowSettingsPanel = ShowSettingsPanel
+        ShowSettingsPanel = ShowSettingsPanel,
+        Theme = ThemePreference
     };
 
     private int ParseAutoRunDelay()
@@ -1114,7 +1483,7 @@ public class MainViewModel : ViewModelBase
                 AppendLog($"Update check failed: {result.ErrorMessage}");
                 if (manual)
                 {
-                    System.Windows.MessageBox.Show(
+                    AppDialog.Show(
                         $"Could not check for updates:\n\n{result.ErrorMessage}",
                         "Update Check Failed",
                         MessageBoxButton.OK,
@@ -1151,7 +1520,7 @@ public class MainViewModel : ViewModelBase
                 if (manual)
                 {
                     StatusText = "You're up to date";
-                    System.Windows.MessageBox.Show(
+                    AppDialog.Show(
                         $"You're running the latest {channel.ToString().ToLower()} version ({_updateService.CurrentVersion}).",
                         "No Updates",
                         MessageBoxButton.OK,
@@ -1175,7 +1544,7 @@ public class MainViewModel : ViewModelBase
             if (manual)
             {
                 StatusText = "Update check failed";
-                System.Windows.MessageBox.Show(
+                AppDialog.Show(
                     $"Could not check for updates:\n\n{ex.Message}",
                     "Update Check Failed",
                     MessageBoxButton.OK,
@@ -1206,11 +1575,8 @@ public class MainViewModel : ViewModelBase
         if (folderYear == currentYear)
             return true;
 
-        var owner = System.Windows.Application.Current.MainWindow;
-        var dialog = new ConfirmDestinationWindow(DestinationPath, folderYear, currentYear)
-        {
-            Owner = owner
-        };
+        var dialog = new ConfirmDestinationWindow(DestinationPath, folderYear, currentYear);
+        AppDialog.AssignOwner(dialog);
 
         if (dialog.ShowDialog() != true)
             return false;
@@ -1255,27 +1621,26 @@ public class MainViewModel : ViewModelBase
         _transferCts = new CancellationTokenSource();
         var transferToken = _transferCts.Token;
 
+        var settings = ToSettings();
+        BeginRunProgress(settings);
         IsRunning = true;
-        StatusText = fromContinuousLoop ? "Continuous transfer..." : "Running transfer...";
+        StatusText = fromContinuousLoop ? "Continuous transfer…" : "Running transfer…";
         if (!fromContinuousLoop)
             ResetCounts();
 
-        var settings = ToSettings();
         _configService.Save(settings);
 
         AppendLog(fromContinuousLoop ? "Continuous mode: checking for ready files..." : "Refreshing transfer plan before run...");
         BuildTransferQueue(logToActivity: !fromContinuousLoop);
-        var itemLookup = new Dictionary<string, TransferActionViewModel>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in TransferItems)
-            itemLookup[item.FileName] = item;
+        UpdateOverallProgress();
 
         var dispatcher = System.Windows.Application.Current.Dispatcher;
         var progress = new Progress<TransferProgressUpdate>(update =>
         {
             if (dispatcher.CheckAccess())
-                HandleTransferUpdate(update, itemLookup);
+                HandleTransferUpdate(update);
             else
-                dispatcher.BeginInvoke(() => HandleTransferUpdate(update, itemLookup));
+                dispatcher.BeginInvoke(() => HandleTransferUpdate(update));
         });
 
         var shouldAutoClose = false;
@@ -1288,24 +1653,34 @@ public class MainViewModel : ViewModelBase
                     return false;
 
                 var result = MessageBoxResult.No;
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                dispatcher.Invoke(() =>
                 {
-                    result = System.Windows.MessageBox.Show(
-                        $"Transfer failed for:\n{fileName}\n\nTry again?",
-                        "Transfer Error",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Warning);
+                    _isShowingTransferError = true;
+                    UpdateOverallProgress();
+                    try
+                    {
+                        result = AppDialog.Show(
+                            $"Transfer failed for:\n{fileName}\n\nTry again?",
+                            "Transfer Error",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Warning);
+                    }
+                    finally
+                    {
+                        _isShowingTransferError = false;
+                        UpdateOverallProgress();
+                    }
                 });
                 return result == MessageBoxResult.Yes;
             },
             NotifyRemuxIncomplete = fileName =>
             {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                dispatcher.Invoke(() =>
                 {
                     AppendLog($"Remux index (moov) not found yet — still waiting: {fileName}");
                     if (!fromContinuousLoop)
                     {
-                        System.Windows.MessageBox.Show(
+                        AppDialog.Show(
                             $"\"{fileName}\" has had a stable size for a while, but no remux index (moov) has been detected yet.\n\n" +
                             "It will stay as waiting for successful remux. Other ready files will transfer first.",
                             "Remux Not Ready Yet",
@@ -1324,6 +1699,7 @@ public class MainViewModel : ViewModelBase
             MovedCount = result.Moved.Count;
             DeletedCount = result.Deleted.Count;
             LeftCount = result.Left.Count;
+            HasRunResult = true;
 
             if (!transferToken.IsCancellationRequested)
                 _loggingService.WriteResult(result);
@@ -1335,14 +1711,18 @@ public class MainViewModel : ViewModelBase
             }
             else if (result.Success)
             {
+                var nothingDone = result.Moved.Count == 0 && result.Deleted.Count == 0;
                 StatusText = fromContinuousLoop
-                    ? $"Watching for files — last run: {result.Moved.Count} moved"
-                    : $"Complete — {result.Moved.Count} moved, {result.Deleted.Count} deleted";
+                    ? $"Last pass: {result.Moved.Count} moved, {result.Deleted.Count} deleted"
+                    : nothingDone
+                        ? "Complete — nothing needed moving"
+                        : $"Complete — {result.Moved.Count} moved, {result.Deleted.Count} deleted";
                 if (!fromContinuousLoop || result.Moved.Count > 0 || result.Deleted.Count > 0)
                     AppendLog(fromContinuousLoop ? "Continuous transfer pass complete." : "Transfer complete.");
             }
             else
             {
+                _lastRunFailed = true;
                 StatusText = $"Finished with {result.Errors.Count} error(s)";
                 foreach (var error in result.Errors)
                     AppendLog($"ERROR: {error}");
@@ -1357,12 +1737,17 @@ public class MainViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
+            _lastRunFailed = true;
             StatusText = "Transfer failed";
             AppendLog($"ERROR: {ex.Message}");
             ErrorLogService.Write(ex);
         }
         finally
         {
+            // Progress updates are posted to the dispatcher; let queued ones land before tidying up.
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            foreach (var item in ActiveItems.Where(i => i.IsInProgress))
+                item.ResetToPending();
             IsRunning = false;
         }
 
@@ -1376,7 +1761,7 @@ public class MainViewModel : ViewModelBase
         if (resetContinuousToNone)
             StopContinuousMode();
         else if (!_isClosing)
-            StatusText = "Stopping transfer...";
+            StatusText = "Stopping transfer…";
     }
 
     private void StartContinuousMode()
@@ -1386,10 +1771,11 @@ public class MainViewModel : ViewModelBase
 
         _continuousCts = new CancellationTokenSource();
         var token = _continuousCts.Token;
-        StatusText = "Continuous transfer mode";
+        StatusText = "New recordings move as soon as OBS finishes them";
         AppendLog("Continuous auto-transfer mode started.");
         OnPropertyChanged(nameof(ShowStopTransferButton));
         CommandManager.InvalidateRequerySuggested();
+        UpdateStatusPresentation();
         _ = RunContinuousLoopAsync(token);
     }
 
@@ -1407,11 +1793,7 @@ public class MainViewModel : ViewModelBase
                 // Avoid re-entering StartContinuousMode via the setter.
                 _transferMode = TransferMode.None;
                 OnPropertyChanged(nameof(TransferMode));
-                OnPropertyChanged(nameof(IsTransferModeNone));
-                OnPropertyChanged(nameof(IsTransferModeAutoStart));
-                OnPropertyChanged(nameof(IsTransferModeContinuous));
-                OnPropertyChanged(nameof(IsContinuousMode));
-                OnPropertyChanged(nameof(ShowStopTransferButton));
+                RaiseTransferModeChanged();
             }
             finally
             {
@@ -1424,6 +1806,19 @@ public class MainViewModel : ViewModelBase
 
         if (!_isClosing && !IsRunning)
             StatusText = "Ready";
+    }
+
+    private void RaiseTransferModeChanged()
+    {
+        OnPropertyChanged(nameof(IsTransferModeNone));
+        OnPropertyChanged(nameof(IsTransferModeAutoStart));
+        OnPropertyChanged(nameof(IsTransferModeContinuous));
+        OnPropertyChanged(nameof(IsContinuousMode));
+        OnPropertyChanged(nameof(ShowStopTransferButton));
+        OnPropertyChanged(nameof(TransferModeDescription));
+        OnPropertyChanged(nameof(PrimaryActionText));
+        CommandManager.InvalidateRequerySuggested();
+        UpdateStatusPresentation();
     }
 
     private void StopContinuousLoopOnly()
@@ -1446,8 +1841,6 @@ public class MainViewModel : ViewModelBase
 
                     if (HasActionableTransferWork())
                         await RunTransferAsync(fromContinuousLoop: true);
-                    else if (!_isClosing)
-                        StatusText = "Continuous mode — waiting for ready files...";
                 }
 
                 await Task.Delay(ContinuousPollIntervalMs, token);
@@ -1461,16 +1854,19 @@ public class MainViewModel : ViewModelBase
 
     private bool HasActionableTransferWork()
     {
-        return TransferItems.Any(i =>
-            !i.IsHistoryItem
-            && i.ActionType is TransferActionType.Move or TransferActionType.WaitingRemux or TransferActionType.Delete);
+        return ActiveItems.Any(i =>
+            i.ActionType is TransferActionType.Move or TransferActionType.WaitingRemux or TransferActionType.Delete);
     }
 
-    private void HandleTransferUpdate(TransferProgressUpdate update, Dictionary<string, TransferActionViewModel> itemLookup)
+    private TransferActionViewModel? FindActiveItem(string fileName) =>
+        ActiveItems.FirstOrDefault(i => string.Equals(i.FileName, fileName, StringComparison.OrdinalIgnoreCase));
+
+    private void HandleTransferUpdate(TransferProgressUpdate update)
     {
-        if (update.Kind == TransferProgressUpdateKind.Log && !string.IsNullOrWhiteSpace(update.Message))
+        if (update.Kind == TransferProgressUpdateKind.Log)
         {
-            AppendLog(update.Message);
+            if (!string.IsNullOrWhiteSpace(update.Message))
+                AppendLog(update.Message);
             return;
         }
 
@@ -1481,56 +1877,232 @@ public class MainViewModel : ViewModelBase
             return;
         }
 
-        if (!itemLookup.TryGetValue(update.FileName, out var item))
+        if (string.IsNullOrEmpty(update.FileName))
             return;
+
+        var item = FindActiveItem(update.FileName);
 
         switch (update.Kind)
         {
             case TransferProgressUpdateKind.Start:
+                item ??= AddUnplannedItem(update);
                 item.ActionType = update.ActionType;
                 item.Status = TransferActionStatus.InProgress;
                 item.Progress = 0;
-                if (!string.IsNullOrWhiteSpace(update.Message))
-                    item.Label = update.Message;
-                item.ProgressText = update.TotalBytes > 0
-                    ? FileSizeFormatter.FormatProgress(0, update.TotalBytes)
-                    : update.Message ?? "";
+                item.BytesTransferred = 0;
+                item.StatusMessage = null;
+                if (update.TotalBytes > 0)
+                    item.TotalBytes = update.TotalBytes;
                 if (!string.IsNullOrWhiteSpace(update.Message))
                     AppendLog(update.Message);
                 break;
 
             case TransferProgressUpdateKind.Progress:
+                item ??= AddUnplannedItem(update);
                 item.ActionType = update.ActionType;
                 item.Status = TransferActionStatus.InProgress;
                 item.Progress = update.Progress;
-                if (!string.IsNullOrWhiteSpace(update.Message))
-                    item.ProgressText = update.Message;
-                else if (update.TotalBytes > 0)
-                    item.ProgressText = FileSizeFormatter.FormatProgress(update.BytesTransferred, update.TotalBytes);
+                if (update.TotalBytes > 0)
+                {
+                    item.TotalBytes = update.TotalBytes;
+                    item.BytesTransferred = update.BytesTransferred;
+                }
+                item.StatusMessage = update.ActionType == TransferActionType.WaitingRemux ? null : update.Message;
                 break;
 
             case TransferProgressUpdateKind.Complete:
-                item.MarkCompleted(DateTime.Now, update.Message);
-                MoveFinishedItemToHistoryTop(item);
-                if (!string.IsNullOrWhiteSpace(update.Message))
-                    AppendLog(update.Message);
+                FinishItem(item, update, TransferActionStatus.Complete);
                 break;
 
             case TransferProgressUpdateKind.Skipped:
-                item.MarkSkipped(DateTime.Now, update.Message);
-                MoveFinishedItemToHistoryTop(item);
-                if (!string.IsNullOrWhiteSpace(update.Message))
-                    AppendLog(update.Message);
+                FinishItem(item, update, TransferActionStatus.Skipped);
                 break;
 
             case TransferProgressUpdateKind.Failed:
-                item.MarkFailed(DateTime.Now, update.Message);
-                MoveFinishedItemToHistoryTop(item);
-                if (!string.IsNullOrWhiteSpace(update.Message))
-                    AppendLog(update.Message);
+                FinishItem(item, update, TransferActionStatus.Failed);
                 break;
         }
+
+        UpdateOverallProgress();
     }
+
+    private TransferActionViewModel AddUnplannedItem(TransferProgressUpdate update)
+    {
+        var item = new TransferActionViewModel(update.FileName, update.ActionType);
+        ActiveItems.Insert(0, item);
+        OnActiveItemsChanged();
+        return item;
+    }
+
+    private void FinishItem(TransferActionViewModel? item, TransferProgressUpdate update, TransferActionStatus status)
+    {
+        var size = item?.TotalBytes > 0 ? item.TotalBytes : update.TotalBytes;
+        var sourceFolder = item?.SourcePath != null ? Path.GetDirectoryName(item.SourcePath) : _runSettings?.SourcePath;
+
+        if (status == TransferActionStatus.Complete && update.ActionType == TransferActionType.Move)
+            _runCompletedBytes += size;
+        _runFinishedNames.Add(update.FileName);
+
+        if (item != null)
+        {
+            ActiveItems.Remove(item);
+            OnActiveItemsChanged();
+        }
+
+        AddHistoryEntry(new TransferHistoryEntry
+        {
+            FileName = update.FileName,
+            Action = update.ActionType,
+            Status = status,
+            CompletedAt = DateTime.Now,
+            Message = update.Message,
+            SizeBytes = size,
+            SourceFolder = sourceFolder,
+            DestinationFolder = update.ActionType == TransferActionType.Move ? _runSettings?.DestinationPath : null
+        });
+
+        if (!string.IsNullOrWhiteSpace(update.Message))
+            AppendLog(update.Message);
+    }
+
+    #region Progress & status presentation
+
+    private void BeginRunProgress(AppSettings settings)
+    {
+        _runSettings = settings;
+        _runCompletedBytes = 0;
+        _runFinishedNames.Clear();
+        _lastRunFailed = false;
+        _bytesPerSecond = 0;
+        _speedSampleSeconds = -1;
+        _speedClock.Restart();
+    }
+
+    /// <summary>
+    /// Aggregates progress across everything queued in this run (bytes already moved + bytes still to move),
+    /// like Explorer's copy dialog, and mirrors it to the taskbar button and window title.
+    /// </summary>
+    private void UpdateOverallProgress()
+    {
+        if (!IsRunning)
+        {
+            ShowOverallProgress = false;
+            OverallProgress = 0;
+            OverallProgressText = "";
+            OverallDetailText = "";
+            TaskbarProgressState = TaskbarItemProgressState.None;
+            TaskbarProgressValue = 0;
+            WindowTitle = AppTitle;
+            return;
+        }
+
+        long remainingBytes = 0;
+        long inFlightBytes = 0;
+        var filesLeft = 0;
+        var copying = false;
+        var waitingForRemux = false;
+
+        foreach (var item in ActiveItems)
+        {
+            if (item.ActionType is TransferActionType.Move or TransferActionType.WaitingRemux)
+            {
+                remainingBytes += item.TotalBytes;
+                filesLeft++;
+            }
+
+            if (!item.IsInProgress)
+                continue;
+
+            if (item.ActionType == TransferActionType.Move)
+            {
+                inFlightBytes += Math.Min(item.BytesTransferred, item.TotalBytes);
+                copying = true;
+            }
+            else if (item.ActionType == TransferActionType.WaitingRemux)
+            {
+                waitingForRemux = true;
+            }
+        }
+
+        var total = _runCompletedBytes + remainingBytes;
+        var done = _runCompletedBytes + inFlightBytes;
+        var fraction = total > 0 ? Math.Clamp(done / (double)total, 0, 1) : 0;
+        SampleSpeed(done);
+
+        ShowOverallProgress = true;
+        IsOverallIndeterminate = total <= 0 || (!copying && waitingForRemux && done == 0);
+        OverallProgress = fraction;
+
+        OverallProgressText = total > 0
+            ? $"{FileSizeFormatter.FormatBytes(done)} of {FileSizeFormatter.FormatBytes(total)}" +
+              (filesLeft > 0 ? $" · {filesLeft} file{(filesLeft == 1 ? "" : "s")} left" : "")
+            : "Working…";
+
+        if (copying && _bytesPerSecond > 1)
+        {
+            var eta = TimeSpan.FromSeconds((total - done) / _bytesPerSecond);
+            OverallDetailText = $"{FileSizeFormatter.FormatSpeed(_bytesPerSecond)} · about {FileSizeFormatter.FormatDuration(eta)} left";
+        }
+        else
+        {
+            OverallDetailText = waitingForRemux ? "Waiting for OBS to finish remuxing" : "";
+        }
+
+        TaskbarProgressState = _isShowingTransferError ? TaskbarItemProgressState.Error
+            : total <= 0 ? TaskbarItemProgressState.Indeterminate
+            : !copying && waitingForRemux ? TaskbarItemProgressState.Paused
+            : TaskbarItemProgressState.Normal;
+        TaskbarProgressValue = total > 0 ? Math.Max(fraction, 0.01) : 0;
+        WindowTitle = total > 0 ? $"{fraction * 100:0}% · {AppTitle}" : AppTitle;
+
+        UpdateStatusPresentation(copying, waitingForRemux);
+    }
+
+    private void SampleSpeed(long doneBytes)
+    {
+        var now = _speedClock.Elapsed.TotalSeconds;
+        if (_speedSampleSeconds < 0 || doneBytes < _speedSampleBytes)
+        {
+            _speedSampleSeconds = now;
+            _speedSampleBytes = doneBytes;
+            return;
+        }
+
+        var elapsed = now - _speedSampleSeconds;
+        if (elapsed < 0.75)
+            return;
+
+        var instant = (doneBytes - _speedSampleBytes) / elapsed;
+        _bytesPerSecond = _bytesPerSecond <= 0 ? instant : _bytesPerSecond * 0.7 + instant * 0.3;
+        _speedSampleSeconds = now;
+        _speedSampleBytes = doneBytes;
+    }
+
+    private void UpdateStatusPresentation() => UpdateStatusPresentation(
+        ActiveItems.Any(i => i.IsInProgress && i.ActionType == TransferActionType.Move),
+        ActiveItems.Any(i => i.IsInProgress && i.ActionType == TransferActionType.WaitingRemux));
+
+    private void UpdateStatusPresentation(bool copying, bool waitingForRemux)
+    {
+        (StatusHeadline, StatusKind) = this switch
+        {
+            { IsAutoCloseCountdownActive: true } => ("Closing soon", StatusKind.Warning),
+            { IsAutoStartCountdownActive: true } => ("Starting soon", StatusKind.Active),
+            { IsRunning: true } when copying => ("Transferring", StatusKind.Active),
+            { IsRunning: true } when waitingForRemux => ("Waiting for remux", StatusKind.Warning),
+            { IsRunning: true } => ("Working", StatusKind.Active),
+            { IsContinuousMode: true } => ("Watching for recordings", StatusKind.Watching),
+            _ when _lastRunFailed => ("Finished with errors", StatusKind.Error),
+            _ => ("Ready", StatusKind.Idle)
+        };
+
+        PrimaryActionKind = IsAutoCloseCountdownActive ? PrimaryActionKind.KeepOpen
+            : IsAutoStartCountdownActive ? PrimaryActionKind.Cancel
+            : ShowStopTransferButton ? PrimaryActionKind.Stop
+            : PrimaryActionKind.Run;
+    }
+
+    #endregion
 
     private async Task StartAutoCloseAsync()
     {
@@ -1543,7 +2115,7 @@ public class MainViewModel : ViewModelBase
         {
             for (var i = AutoCloseSeconds; i > 0; i--)
             {
-                StatusText = $"Closing in {i} second{(i == 1 ? "" : "s")}...";
+                StatusText = $"Closing in {i} second{(i == 1 ? "" : "s")}…";
                 await Task.Delay(1000, token);
             }
 
@@ -1584,13 +2156,47 @@ public class MainViewModel : ViewModelBase
 
     private void AppendLog(string message)
     {
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        LogText = string.IsNullOrEmpty(LogText) ? line : LogText + Environment.NewLine + line;
+        var entry = new LogEntry(DateTime.Now, message);
+        RunOnUi(() =>
+        {
+            LogEntries.Add(entry);
+            if (LogEntries.Count > MaxLogEntries)
+                LogEntries.RemoveAt(0);
+        });
     }
 
-    private static void BrowseFolder(Action<string> setPath)
+    private void CopyLog()
     {
-        using var dialog = new FolderBrowserDialog { Description = "Select folder" };
+        var sb = new StringBuilder();
+        foreach (var entry in LogEntries)
+            sb.AppendLine(entry.ToString());
+        try
+        {
+            System.Windows.Clipboard.SetText(sb.ToString());
+        }
+        catch
+        {
+            // Clipboard can be locked by another process; nothing useful to do.
+        }
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
+    private static void BrowseFolder(string current, Action<string> setPath)
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Select folder",
+            UseDescriptionForTitle = true,
+            SelectedPath = Directory.Exists(current) ? current : ""
+        };
         if (dialog.ShowDialog() == DialogResult.OK)
             setPath(dialog.SelectedPath);
     }

@@ -413,7 +413,8 @@ public class TransferService
                     FileName = fileName,
                     SourcePath = sourceFile,
                     ActionType = TransferActionType.Skip,
-                    Description = $"Skip (already at destination): {fileName}"
+                    Description = $"Skip (already at destination): {fileName}",
+                    SizeBytes = TryGetFileSize(sourceFile)
                 });
                 return;
             }
@@ -426,8 +427,21 @@ public class TransferService
         plan.Add(CreateMp4PlanItem(sourceFile, fileName, readiness));
     }
 
+    private static long TryGetFileSize(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     private static TransferActionPlan CreateMp4PlanItem(string sourceFile, string fileName, RemuxReadiness readiness)
     {
+        var size = TryGetFileSize(sourceFile);
         return readiness switch
         {
             RemuxReadiness.Waiting => new TransferActionPlan
@@ -436,7 +450,8 @@ public class TransferService
                 SourcePath = sourceFile,
                 ActionType = TransferActionType.WaitingRemux,
                 RemuxReadiness = RemuxReadiness.Waiting,
-                Description = $"Waiting for successful remux: {fileName}"
+                Description = $"Waiting for successful remux: {fileName}",
+                SizeBytes = size
             },
             RemuxReadiness.Incomplete => new TransferActionPlan
             {
@@ -444,7 +459,8 @@ public class TransferService
                 SourcePath = sourceFile,
                 ActionType = TransferActionType.WaitingRemux,
                 RemuxReadiness = RemuxReadiness.Incomplete,
-                Description = $"Waiting for successful remux: {fileName}"
+                Description = $"Waiting for successful remux: {fileName}",
+                SizeBytes = size
             },
             _ => new TransferActionPlan
             {
@@ -452,7 +468,8 @@ public class TransferService
                 SourcePath = sourceFile,
                 ActionType = TransferActionType.Move,
                 RemuxReadiness = RemuxReadiness.Ready,
-                Description = $"Move: {fileName}"
+                Description = $"Move: {fileName}",
+                SizeBytes = size
             }
         };
     }
@@ -495,7 +512,8 @@ public class TransferService
             FileName = fileName,
             SourcePath = sourceFile,
             ActionType = TransferActionType.Delete,
-            Description = $"Delete old MKV: {fileName}"
+            Description = $"Delete old MKV: {fileName}",
+            SizeBytes = TryGetFileSize(sourceFile)
         });
     }
 

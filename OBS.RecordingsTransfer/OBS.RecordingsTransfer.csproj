@@ -10,18 +10,15 @@
     <ApplicationIcon>transfer_icon.ico</ApplicationIcon>
     <AssemblyName>OBS Recordings Transfer</AssemblyName>
     <RootNamespace>OBS.RecordingsTransfer</RootNamespace>
-    <Version>2.3.11</Version>
-    <AssemblyVersion>2.3.11.0</AssemblyVersion>
-    <FileVersion>2.3.11.0</FileVersion>
-    <InformationalVersion>2.3.11</InformationalVersion>
+    <Version>2.4.0</Version>
+    <AssemblyVersion>2.4.0.0</AssemblyVersion>
+    <FileVersion>2.4.0.0</FileVersion>
+    <InformationalVersion>2.4.0</InformationalVersion>
     <RepositoryUrl>https://github.com/chasemsutton/OBS-Recordings-Transfer</RepositoryUrl>
     <Company>chasemsutton</Company>
     <Product>OBS Recordings Transfer</Product>
     <Description>Transfer MP4 recordings and clean up old MKV files</Description>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Resource Include="transfer_icon.ico" />
-  </ItemGroup>
 
 </Project>

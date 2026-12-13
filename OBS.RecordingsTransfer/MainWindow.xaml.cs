@@ -1,53 +1,52 @@
-using System;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Text;
 using System.Windows;
-using System.Windows.Media.Imaging;
+using System.Windows.Controls;
+using System.Windows.Input;
+using OBS.RecordingsTransfer.Controls;
 using OBS.RecordingsTransfer.ViewModels;
+using OBS.RecordingsTransfer.Views;
 
 namespace OBS.RecordingsTransfer;
 
-public partial class MainWindow : Window
+public partial class MainWindow : ThemedWindow
 {
-    private const double ExpandedHeight = 760;
-    private const double ExpandedWidth = 1040;
-    private const double ExpandedMinHeight = 520;
-    private const double ExpandedMinWidth = 720;
-    // Window min width for compact mode (includes side margins). Column min stays 0 so boxes shrink into the margin inset.
-    private const double CompactMinWidth = 360;
-    // Title + controls + destination + queue padding/header + 4 items (~120) + equal side/bottom margin buffer.
-    private const double CompactMinHeight = 400;
+    private const double ExpandedHeight = 780;
+    private const double ExpandedWidth = 1100;
+    private const double ExpandedMinHeight = 560;
+    private const double ExpandedMinWidth = 900;
+    private const double SettingsColumnWidth = 460;
+    private const double CompactMinWidth = 400;
+    private const double CompactMinHeight = 560;
+    private const double CompactDefaultWidth = 440;
+    private const double CompactDefaultHeight = 720;
 
     private readonly MainViewModel _viewModel;
-    // Session-only remembered sizes (not persisted). Compact defaults to minimum.
+    // Session-only remembered sizes (not persisted).
     private double _expandedHeight = ExpandedHeight;
     private double _expandedWidth = ExpandedWidth;
-    private double _compactHeight = CompactMinHeight;
-    private double _compactWidth = CompactMinWidth;
+    private double _compactHeight = CompactDefaultHeight;
+    private double _compactWidth = CompactDefaultWidth;
     private WindowState _expandedWindowState = WindowState.Normal;
     private bool _isCompact;
+    private bool _logFollowsTail = true;
+    private HistoryWindow? _historyWindow;
 
     public MainWindow()
     {
         InitializeComponent();
-        TrySetWindowIcon();
         _viewModel = new MainViewModel();
         DataContext = _viewModel;
         _viewModel.RequestClose += () => Dispatcher.Invoke(Close);
+        _viewModel.RequestShowHistory += ShowHistoryWindow;
         _viewModel.SettingsPanelVisibilityChanged += ApplyLayoutForSettingsPanel;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
         ApplyLayoutForSettingsPanel(_viewModel.ShowSettingsPanel);
+        UpdateEmptyLogText();
         if (_viewModel.StartMinimized)
             WindowState = WindowState.Minimized;
-    }
-
-    private void TrySetWindowIcon()
-    {
-        try
-        {
-            Icon = new BitmapImage(new Uri("pack://application:,,,/transfer_icon.ico", UriKind.Absolute));
-        }
-        catch
-        {
-            // Icon is optional; keep the app usable if the resource is missing.
-        }
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -55,15 +54,15 @@ public partial class MainWindow : Window
         await _viewModel.InitializeAsync();
     }
 
-    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (_viewModel.IsRunning || _viewModel.IsContinuousMode)
         {
-            var result = System.Windows.MessageBox.Show(
+            var result = AppDialog.Show(
                 _viewModel.IsContinuousMode
                     ? "Continuous transfer mode is active. Close anyway?"
                     : "A transfer is still running. Close anyway?",
-                "OBS Recordings Transfer",
+                "Close OBS Recordings Transfer?",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
 
@@ -74,8 +73,90 @@ public partial class MainWindow : Window
             }
         }
 
+        _historyWindow?.Close();
         _viewModel.PrepareForClose();
     }
+
+    /// <summary>Mirrors overall transfer progress onto the taskbar button, like Explorer's copy progress.</summary>
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(MainViewModel.TaskbarProgressState):
+                Taskbar.ProgressState = _viewModel.TaskbarProgressState;
+                break;
+            case nameof(MainViewModel.TaskbarProgressValue):
+                Taskbar.ProgressValue = _viewModel.TaskbarProgressValue;
+                break;
+            case nameof(MainViewModel.WindowTitle):
+                Taskbar.Description = _viewModel.WindowTitle;
+                break;
+        }
+    }
+
+    private void ShowHistoryWindow()
+    {
+        if (_historyWindow != null)
+        {
+            if (_historyWindow.WindowState == WindowState.Minimized)
+                _historyWindow.WindowState = WindowState.Normal;
+            _historyWindow.Activate();
+            return;
+        }
+
+        _historyWindow = new HistoryWindow(_viewModel);
+        if (IsVisible && WindowState != WindowState.Minimized)
+            _historyWindow.Owner = this;
+        else
+            _historyWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        _historyWindow.Closed += (_, _) => _historyWindow = null;
+        _historyWindow.Show();
+    }
+
+    #region Activity log
+
+    private void OnLogEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        UpdateEmptyLogText();
+        if (e.Action == NotifyCollectionChangedAction.Add && _logFollowsTail && _viewModel.LogEntries.Count > 0)
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_viewModel.LogEntries.Count > 0)
+                    LogList.ScrollIntoView(_viewModel.LogEntries[^1]);
+            }, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void UpdateEmptyLogText() =>
+        EmptyLogText.Visibility = _viewModel.LogEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Auto-scroll only while the user is at the bottom, so reading older lines isn't interrupted.</summary>
+    private void LogList_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.ExtentHeightChange == 0)
+            _logFollowsTail = e.VerticalOffset >= e.ExtentHeight - e.ViewportHeight - 1;
+    }
+
+    private void LogList_Copy(object sender, ExecutedRoutedEventArgs e)
+    {
+        var selected = LogList.SelectedItems.Cast<LogEntry>().OrderBy(l => _viewModel.LogEntries.IndexOf(l));
+        var text = new StringBuilder();
+        foreach (var entry in selected)
+            text.AppendLine(entry.ToString());
+        if (text.Length == 0)
+            return;
+        try
+        {
+            System.Windows.Clipboard.SetText(text.ToString());
+        }
+        catch
+        {
+            // Clipboard can be locked by another process.
+        }
+    }
+
+    #endregion
+
+    #region Compact / expanded layout
 
     private void ApplyLayoutForSettingsPanel(bool showSettings)
     {
@@ -90,23 +171,14 @@ public partial class MainWindow : Window
         if (!_isCompact)
             CaptureExpandedLayout();
 
-        if (WindowState != WindowState.Normal)
+        if (WindowState == WindowState.Maximized)
             WindowState = WindowState.Normal;
 
         SizeToContent = SizeToContent.Manual;
-
-        CompactColumn.Width = new GridLength(1, GridUnitType.Star);
-        CompactColumn.MinWidth = 0;
         SettingsColumn.Width = new GridLength(0);
-        SettingsColumn.MinWidth = 0;
-        MainBodyRow.Height = new GridLength(1, GridUnitType.Star);
-        MainBodyRow.MinHeight = 0;
-        ActivityLogRow.Height = new GridLength(0);
-        ActivityLogRow.MinHeight = 0;
 
         MinWidth = CompactMinWidth;
         MinHeight = CompactMinHeight;
-
         Width = Math.Max(_compactWidth, CompactMinWidth);
         Height = Math.Max(_compactHeight, CompactMinHeight);
 
@@ -119,22 +191,14 @@ public partial class MainWindow : Window
             CaptureCompactLayout();
 
         SizeToContent = SizeToContent.Manual;
-
-        CompactColumn.Width = new GridLength(1, GridUnitType.Star);
-        CompactColumn.MinWidth = 0;
-        SettingsColumn.Width = new GridLength(1.4, GridUnitType.Star);
-        SettingsColumn.MinWidth = 280;
-        MainBodyRow.Height = new GridLength(1, GridUnitType.Star);
-        MainBodyRow.MinHeight = 280;
-        ActivityLogRow.Height = new GridLength(1, GridUnitType.Star);
-        ActivityLogRow.MinHeight = 120;
+        SettingsColumn.Width = new GridLength(SettingsColumnWidth);
 
         MinWidth = ExpandedMinWidth;
         MinHeight = ExpandedMinHeight;
-
         Width = Math.Max(_expandedWidth, ExpandedMinWidth);
         Height = Math.Max(_expandedHeight, ExpandedMinHeight);
-        WindowState = _expandedWindowState;
+        if (WindowState != WindowState.Minimized)
+            WindowState = _expandedWindowState;
 
         _isCompact = false;
     }
@@ -185,4 +249,6 @@ public partial class MainWindow : Window
 
         return width > 0 && height > 0;
     }
+
+    #endregion
 }

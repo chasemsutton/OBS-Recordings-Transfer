@@ -20,6 +20,7 @@ public static class AppPaths
     public static string ErrorFile => Path.Combine(AppDataDirectory, "programError.txt");
     public static string FfmpegErrorLog => Path.Combine(AppDataDirectory, "error.log");
     public static string IncompleteTransferFile => Path.Combine(AppDataDirectory, "incomplete-transfer.txt");
+    public static string HistoryFile => Path.Combine(AppDataDirectory, "transfer-history.jsonl");
 
     private static string LegacyConfigFile => Path.Combine(AppContext.BaseDirectory, "config.txt");
 

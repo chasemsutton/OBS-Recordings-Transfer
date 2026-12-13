@@ -24,6 +24,8 @@ public class TransferActionPlan
     public TransferActionType ActionType { get; init; }
     public string Description { get; init; } = "";
     public RemuxReadiness RemuxReadiness { get; init; } = RemuxReadiness.Ready;
+    /// <summary>Source file size when the plan was built (0 if unknown).</summary>
+    public long SizeBytes { get; init; }
 }
 
 public class TransferProgressUpdate

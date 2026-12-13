@@ -50,6 +50,9 @@ public class ConfigService
             ReadValue(lines, "Skip Destination Year Warning", settings.SkipDestinationYearWarning.ToString()));
         settings.ShowSettingsPanel = bool.Parse(
             ReadValue(lines, "Show Settings Panel", settings.ShowSettingsPanel.ToString()));
+        settings.Theme = Enum.TryParse<AppTheme>(ReadValue(lines, "Theme", settings.Theme.ToString()), true, out var theme)
+            ? theme
+            : AppTheme.System;
 
         return settings;
     }
@@ -76,7 +79,8 @@ public class ConfigService
             $"Check For Updates On Startup: \"{settings.CheckForUpdatesOnStartup}\"",
             $"Update Channel: \"{settings.UpdateChannel}\"",
             $"Skip Destination Year Warning: \"{settings.SkipDestinationYearWarning}\"",
-            $"Show Settings Panel: \"{settings.ShowSettingsPanel}\""
+            $"Show Settings Panel: \"{settings.ShowSettingsPanel}\"",
+            $"Theme: \"{settings.Theme}\""
         };
 
         File.WriteAllLines(_configPath, lines);
@@ -105,7 +109,9 @@ public class ConfigService
 
     private static string ReadValue(List<string> lines, string key, string defaultValue)
     {
-        var line = lines.FirstOrDefault(l => l.Contains(key, StringComparison.OrdinalIgnoreCase));
+        // Prefer an exact "Key:" prefix so short keys (e.g. "Theme") never match inside a folder path value.
+        var line = lines.FirstOrDefault(l => l.TrimStart().StartsWith(key + ":", StringComparison.OrdinalIgnoreCase))
+            ?? lines.FirstOrDefault(l => l.Contains(key, StringComparison.OrdinalIgnoreCase));
         if (line == null)
             return defaultValue;
 

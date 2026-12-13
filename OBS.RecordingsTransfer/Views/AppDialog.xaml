@@ -1,0 +1,37 @@
+<c:ThemedWindow x:Class="OBS.RecordingsTransfer.Views.AppDialog"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:c="clr-namespace:OBS.RecordingsTransfer.Controls"
+                Title="OBS Recordings Transfer"
+                Width="460" SizeToContent="Height" MaxHeight="640"
+                ResizeMode="NoResize" ShowInTaskbar="False"
+                WindowStartupLocation="CenterOwner">
+    <Grid Margin="24,6,24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Border x:Name="IconBadge" Width="36" Height="36" CornerRadius="18" Margin="0,0,14,0" VerticalAlignment="Top"
+                Background="{DynamicResource AccentSubtleBrush}">
+            <TextBlock x:Name="IconGlyph" Style="{StaticResource GlyphStyle}" FontSize="16" Text="&#xE946;"
+                       Foreground="{DynamicResource AccentTextBrush}"/>
+        </Border>
+        <TextBlock x:Name="HeadingText" Grid.Column="1" Style="{StaticResource SubtitleTextStyle}" FontSize="16"
+                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+
+        <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" VerticalScrollBarVisibility="Auto"
+                      Style="{StaticResource OverlayScrollViewerStyle}">
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" LineHeight="20"
+                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+        </ScrollViewer>
+
+        <StackPanel x:Name="ButtonPanel" Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Margin="0,22,0,0"/>
+    </Grid>
+</c:ThemedWindow>

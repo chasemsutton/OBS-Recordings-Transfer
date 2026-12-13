@@ -4,7 +4,10 @@ Windows desktop app that transfers remuxed OBS MP4 recordings from a source fold
 
 ## Features
 
-- Compact/expandable GUI with transfer queue, live progress, and activity log
+- Modern compact/expandable UI with light and dark themes (follows Windows by default)
+- Transfer queue with overall progress (size, speed, time left) and an activity log
+- Taskbar progress like Explorer, based on the total size of everything queued
+- Persistent transfer history: the last 4 weeks show in the queue; **View full history** opens a searchable, filterable archive
 - **Transfer modes** (radios above Run Transfer):
   - **Manual start** — run only when you click Run Transfer
   - **Auto-start** — one transfer after launch (delay is in Settings)
@@ -50,7 +53,7 @@ GitHub Actions builds the installer and publishes it to [Releases](https://githu
 ```
 
 - **`update-from`** — minimum installed version that may use the in-app updater to reach this release. Older installs are told to uninstall and reinstall from GitHub Releases instead.
-- **`compat-min`** — floor for the beta version picker (hide older/broken betas when testing rollbacks). The app also ships `AppCompatibility.MinCompatibleVersion` (currently `2.2.0`); the effective floor is the higher of the two.
+- **`compat-min`** — floor for the beta version picker (hide older/broken betas when testing rollbacks). The app also ships `AppCompatibility.MinCompatibleVersion` (currently `2.4.0`); the effective floor is the higher of the two.
 
 When you ship a breaking installer/update-path change, put `update-from: <this version>` on that release (and later ones as needed). When you ship a breaking config/data change that blocks safe downgrade, bump `AppCompatibility.MinCompatibleVersion`.
 

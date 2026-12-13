@@ -1,9 +1,10 @@
 using System.Windows;
+using OBS.RecordingsTransfer.Controls;
 using OBS.RecordingsTransfer.Models;
 
 namespace OBS.RecordingsTransfer.Views;
 
-public partial class ConfirmDestinationWindow : Window
+public partial class ConfirmDestinationWindow : ThemedWindow
 {
     public DestinationConfirmResult Result { get; private set; } = DestinationConfirmResult.Cancel;
     public bool DontAskAgain { get; private set; }
@@ -12,10 +13,10 @@ public partial class ConfirmDestinationWindow : Window
     {
         InitializeComponent();
 
-        MessageText.Text =
-            $"The destination path ends with \"{folderYear}\", but the current year is {currentYear}.\n\n" +
-            $"Destination:\n{destinationPath}\n\n" +
-            "Choose Yes to continue with this path, or Update Year to change only the year at the end of the path.";
+        MessageText.Text = $"The destination folder ends in {folderYear}, but it's now {currentYear}.";
+        PathText.Text = destinationPath;
+        HintText.Text = $"Use this folder as-is, or switch only the year at the end of the path to {currentYear}.";
+        UpdateYearButton.Content = $"Change to {currentYear}";
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)

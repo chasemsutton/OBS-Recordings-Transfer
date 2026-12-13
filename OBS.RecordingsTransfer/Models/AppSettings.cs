@@ -24,6 +24,7 @@ public class AppSettings
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
     public bool SkipDestinationYearWarning { get; set; } = false;
     public bool ShowSettingsPanel { get; set; } = true;
+    public AppTheme Theme { get; set; } = AppTheme.System;
 
     public static string GetDefaultSourcePath() =>
         Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
