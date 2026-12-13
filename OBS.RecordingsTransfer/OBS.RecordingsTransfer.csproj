@@ -10,10 +10,10 @@
     <ApplicationIcon>transfer_icon.ico</ApplicationIcon>
     <AssemblyName>OBS Recordings Transfer</AssemblyName>
     <RootNamespace>OBS.RecordingsTransfer</RootNamespace>
-    <Version>2.4.1</Version>
-    <AssemblyVersion>2.4.1.0</AssemblyVersion>
-    <FileVersion>2.4.1.0</FileVersion>
-    <InformationalVersion>2.4.1</InformationalVersion>
+    <Version>2.4.2</Version>
+    <AssemblyVersion>2.4.2.0</AssemblyVersion>
+    <FileVersion>2.4.2.0</FileVersion>
+    <InformationalVersion>2.4.2</InformationalVersion>
     <RepositoryUrl>https://github.com/chasemsutton/OBS-Recordings-Transfer</RepositoryUrl>
     <Company>chasemsutton</Company>
     <Product>OBS Recordings Transfer</Product>

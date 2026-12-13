@@ -4,6 +4,8 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
 using OBS.RecordingsTransfer.Controls;
 using OBS.RecordingsTransfer.ViewModels;
 using OBS.RecordingsTransfer.Views;
@@ -12,24 +14,18 @@ namespace OBS.RecordingsTransfer;
 
 public partial class MainWindow : ThemedWindow
 {
-    private const double ExpandedHeight = 780;
-    private const double ExpandedWidth = 1100;
-    private const double ExpandedMinHeight = 560;
-    private const double ExpandedMinWidth = 900;
     private const double SettingsColumnWidth = 460;
-    private const double CompactMinWidth = 400;
-    private const double CompactMinHeight = 560;
-    private const double CompactDefaultWidth = 440;
-    private const double CompactDefaultHeight = 720;
+    private const double MinMainWidth = 360;
+    private const double MinWindowHeight = 400;
 
     private readonly MainViewModel _viewModel;
-    // Session-only remembered sizes (not persisted).
-    private double _expandedHeight = ExpandedHeight;
-    private double _expandedWidth = ExpandedWidth;
-    private double _compactHeight = CompactDefaultHeight;
-    private double _compactWidth = CompactDefaultWidth;
-    private WindowState _expandedWindowState = WindowState.Normal;
-    private bool _isCompact;
+    private bool _settingsOpen;
+    private bool _layoutApplied;
+    private bool _widthPendingRestore;
+    private int _applyingLayout;
+    // When opening settings had to slide the window left to stay on screen, where it came from.
+    private double? _leftBeforeShift;
+    private double _leftAfterShift;
     private bool _logFollowsTail = true;
     private HistoryWindow? _historyWindow;
 
@@ -43,7 +39,9 @@ public partial class MainWindow : ThemedWindow
         _viewModel.SettingsPanelVisibilityChanged += ApplyLayoutForSettingsPanel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
+        Height = Math.Max(_viewModel.WindowHeight, MinWindowHeight);
         ApplyLayoutForSettingsPanel(_viewModel.ShowSettingsPanel);
+        SizeChanged += OnWindowSizeChanged;
         UpdateEmptyLogText();
         if (_viewModel.StartMinimized)
             WindowState = WindowState.Minimized;
@@ -74,6 +72,7 @@ public partial class MainWindow : ThemedWindow
         }
 
         _historyWindow?.Close();
+        RememberCurrentSize();
         _viewModel.PrepareForClose();
     }
 
@@ -158,96 +157,121 @@ public partial class MainWindow : ThemedWindow
 
     #region Compact / expanded layout
 
+    // Opening settings adds the panel to the right without touching the main column: the window
+    // simply grows by the panel width. If the user then resizes while settings are open, that extra
+    // (or reduced) width is remembered and reapplied the next time settings open.
+
     private void ApplyLayoutForSettingsPanel(bool showSettings)
     {
-        if (showSettings)
-            ApplyExpandedLayout();
-        else
-            ApplyCompactLayout();
-    }
-
-    private void ApplyCompactLayout()
-    {
-        if (!_isCompact)
-            CaptureExpandedLayout();
-
-        if (WindowState == WindowState.Maximized)
-            WindowState = WindowState.Normal;
-
-        SizeToContent = SizeToContent.Manual;
-        SettingsColumn.Width = new GridLength(0);
-
-        MinWidth = CompactMinWidth;
-        MinHeight = CompactMinHeight;
-        Width = Math.Max(_compactWidth, CompactMinWidth);
-        Height = Math.Max(_compactHeight, CompactMinHeight);
-
-        _isCompact = true;
-    }
-
-    private void ApplyExpandedLayout()
-    {
-        if (_isCompact)
-            CaptureCompactLayout();
-
-        SizeToContent = SizeToContent.Manual;
-        SettingsColumn.Width = new GridLength(SettingsColumnWidth);
-
-        MinWidth = ExpandedMinWidth;
-        MinHeight = ExpandedMinHeight;
-        Width = Math.Max(_expandedWidth, ExpandedMinWidth);
-        Height = Math.Max(_expandedHeight, ExpandedMinHeight);
-        if (WindowState != WindowState.Minimized)
-            WindowState = _expandedWindowState;
-
-        _isCompact = false;
-    }
-
-    private void CaptureExpandedLayout()
-    {
-        _expandedWindowState = WindowState == WindowState.Minimized
-            ? WindowState.Normal
-            : WindowState;
-
-        if (!TryGetCurrentSize(out var width, out var height))
+        if (_layoutApplied && showSettings == _settingsOpen)
             return;
 
-        if (width >= ExpandedMinWidth && height >= ExpandedMinHeight)
-        {
-            _expandedWidth = width;
-            _expandedHeight = height;
-        }
-    }
-
-    private void CaptureCompactLayout()
-    {
-        if (!TryGetCurrentSize(out var width, out var height))
-            return;
-
-        _compactWidth = Math.Max(width, CompactMinWidth);
-        _compactHeight = Math.Max(height, CompactMinHeight);
-    }
-
-    private bool TryGetCurrentSize(out double width, out double height)
-    {
-        width = 0;
-        height = 0;
-
-        if (!IsLoaded)
-            return false;
+        BeginLayoutChange();
+        _settingsOpen = showSettings;
+        MinHeight = MinWindowHeight;
+        SettingsColumn.Width = new GridLength(showSettings ? SettingsColumnWidth : 0);
 
         if (WindowState == WindowState.Normal)
+            ApplyWidthForMode(moving: _layoutApplied);
+        else
+            _widthPendingRestore = true; // maximized/minimized: fix the width once it's restored
+
+        // Raise the minimum only after the width is already there, so it never forces a resize.
+        MinWidth = showSettings ? MinMainWidth + SettingsColumnWidth : MinMainWidth;
+        _layoutApplied = true;
+    }
+
+    /// <summary>
+    /// Size changes caused by toggling settings aren't user resizes; ignore them until layout settles.
+    /// </summary>
+    private void BeginLayoutChange()
+    {
+        _applyingLayout++;
+        Dispatcher.BeginInvoke(() => _applyingLayout--, System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
+
+    private void ApplyWidthForMode(bool moving)
+    {
+        BeginLayoutChange();
+        if (!_settingsOpen)
+            MinWidth = MinMainWidth; // lower first so shrinking isn't blocked
+        var mainWidth = Math.Max(_viewModel.WindowWidth, MinMainWidth);
+        if (_settingsOpen)
         {
-            width = Width;
-            height = Height;
+            var width = Math.Max(mainWidth + SettingsColumnWidth + _viewModel.SettingsExtraWidth, MinMainWidth + SettingsColumnWidth);
+            Width = width;
+            if (moving)
+                KeepOnScreen(width);
         }
         else
         {
-            width = RestoreBounds.Width;
-            height = RestoreBounds.Height;
+            Width = mainWidth;
+            if (moving)
+                RestoreShiftedPosition();
         }
+    }
 
-        return width > 0 && height > 0;
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState == WindowState.Normal && _widthPendingRestore)
+        {
+            _widthPendingRestore = false;
+            ApplyWidthForMode(moving: true);
+        }
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e) => RememberCurrentSize();
+
+    /// <summary>Records user resizes: the main width when compact, the extra width when settings are open.</summary>
+    private void RememberCurrentSize()
+    {
+        if (!IsLoaded || WindowState != WindowState.Normal || _applyingLayout > 0)
+            return;
+
+        _viewModel.WindowHeight = Math.Max(Height, MinWindowHeight);
+        if (_settingsOpen)
+        {
+            // Ignore the transient frame where the column changed but the width hasn't caught up yet.
+            if (Width >= MinMainWidth + SettingsColumnWidth)
+                _viewModel.SettingsExtraWidth = Width - SettingsColumnWidth - Math.Max(_viewModel.WindowWidth, MinMainWidth);
+        }
+        else
+        {
+            _viewModel.WindowWidth = Math.Max(Width, MinMainWidth);
+        }
+    }
+
+    /// <summary>If growing to the right would run off the monitor, slide left (and remember to slide back).</summary>
+    private void KeepOnScreen(double width)
+    {
+        if (!IsLoaded)
+            return;
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+            return;
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var workArea = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+        var right = workArea.Right / dpi.DpiScaleX;
+        var left = workArea.Left / dpi.DpiScaleX;
+
+        _leftBeforeShift = null;
+        if (Left + width <= right)
+            return;
+
+        _leftBeforeShift = Left;
+        Left = Math.Max(left, right - width);
+        _leftAfterShift = Left;
+    }
+
+    private void RestoreShiftedPosition()
+    {
+        // Only slide back if the user hasn't moved the window since.
+        if (_leftBeforeShift is { } original && Math.Abs(Left - _leftAfterShift) < 1)
+            Left = original;
+        _leftBeforeShift = null;
     }
 
     #endregion

@@ -8,7 +8,7 @@
                 mc:Ignorable="d"
                 Title="{Binding WindowTitle}"
                 Height="780" Width="1100"
-                MinHeight="520" MinWidth="400"
+                MinHeight="400" MinWidth="360"
                 Loaded="Window_Loaded"
                 Closing="Window_Closing">
     <Window.TaskbarItemInfo>
@@ -30,78 +30,104 @@
             </Grid.RowDefinitions>
 
             <!-- Hero: status, mode, primary action, progress, folders -->
-            <Border Style="{StaticResource CardStyle}" Padding="18,16,18,14">
+            <Border Style="{StaticResource CardStyle}" Padding="16,12,16,10">
                 <StackPanel>
-                    <Grid>
+                    <!-- Fixed-height header: the optional detail line shares this space with the headline, so it
+                         appearing or disappearing never shifts the controls below. -->
+                    <Grid Height="38">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                        <Grid Width="12" Height="12" VerticalAlignment="Center" Margin="2,0,0,0">
-                            <Ellipse x:Name="StatusPulse" RenderTransformOrigin="0.5,0.5" Opacity="0">
-                                <Ellipse.RenderTransform>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{DynamicResource TextTertiaryBrush}"/>
+                            <Grid Width="12" Height="12" VerticalAlignment="Center" Margin="2,0,0,0">
+                                <!-- Soft halo that gently breathes while active/watching. Opacity-only (no scaling) so it
+                                     stays smooth at this tiny size. -->
+                                <Ellipse x:Name="StatusPulse" Margin="-4" Opacity="0">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextTertiaryBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Active}">
+                                                    <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Watching}">
+                                                    <Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsStatusPulsing}" Value="True">
+                                                    <DataTrigger.EnterActions>
+                                                        <BeginStoryboard x:Name="PulseStoryboard">
+                                                            <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
+                                                                <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="0.28"
+                                                                                 Duration="0:0:1.4" AutoReverse="True">
+                                                                    <DoubleAnimation.EasingFunction>
+                                                                        <SineEase EasingMode="EaseInOut"/>
+                                                                    </DoubleAnimation.EasingFunction>
+                                                                </DoubleAnimation>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </DataTrigger.EnterActions>
+                                                    <DataTrigger.ExitActions>
+                                                        <StopStoryboard BeginStoryboardName="PulseStoryboard"/>
+                                                    </DataTrigger.ExitActions>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <Ellipse Width="10" Height="10">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextTertiaryBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Active}">
+                                                    <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Watching}">
+                                                    <Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Warning}">
+                                                    <Setter Property="Fill" Value="{DynamicResource WarningBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Error}">
+                                                    <Setter Property="Fill" Value="{DynamicResource DangerBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                            </Grid>
+
+                            <TextBlock Grid.Column="1" Text="{Binding StatusHeadline}" Style="{StaticResource SubtitleTextStyle}"
+                                       FontSize="16" Margin="12,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                            <TextBlock Margin="26,0,0,0" FontSize="11.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionTextStyle}">
+                                        <Setter Property="Text" Value="{Binding StatusDetail}"/>
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Active}">
-                                                <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                                            <DataTrigger Binding="{Binding StatusDetail}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Watching}">
-                                                <Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsStatusPulsing}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="PulseStoryboard">
-                                                        <Storyboard RepeatBehavior="Forever">
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                                                             From="1" To="2.6" Duration="0:0:1.6"/>
-                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                                             From="1" To="2.6" Duration="0:0:1.6"/>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.55" To="0" Duration="0:0:1.6"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="PulseStoryboard"/>
-                                                </DataTrigger.ExitActions>
+                                            <DataTrigger Binding="{Binding IsAutoStartCountdownActive}" Value="True">
+                                                <Setter Property="Text" Value="{Binding AutoStartCountdownText}"/>
+                                                <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                            <Ellipse Width="10" Height="10">
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{DynamicResource TextTertiaryBrush}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Active}">
-                                                <Setter Property="Fill" Value="{DynamicResource AccentBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Watching}">
-                                                <Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Warning}">
-                                                <Setter Property="Fill" Value="{DynamicResource WarningBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding StatusKind}" Value="{x:Static vm:StatusKind.Error}">
-                                                <Setter Property="Fill" Value="{DynamicResource DangerBrush}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                        </Grid>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
 
-                        <TextBlock Grid.Column="1" Text="{Binding StatusHeadline}" Style="{StaticResource SubtitleTextStyle}"
-                                   FontSize="16" Margin="12,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-
-                        <Button Grid.Column="2" Command="{Binding ToggleSettingsPanelCommand}" ToolTip="{Binding SettingsToggleToolTip}"
-                                Content="&#xE713;" Margin="0,-4,-6,-4">
+                        <Button Grid.Column="1" Command="{Binding ToggleSettingsPanelCommand}" ToolTip="{Binding SettingsToggleToolTip}"
+                                Content="&#xE713;" Margin="0,0,-6,0" VerticalAlignment="Center">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
                                     <Style.Triggers>
@@ -115,69 +141,72 @@
                         </Button>
                     </Grid>
 
-                    <TextBlock Margin="26,3,0,0" FontSize="12.5">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionTextStyle}">
-                                <Setter Property="Text" Value="{Binding StatusDetail}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding StatusDetail}" Value="">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding IsAutoStartCountdownActive}" Value="True">
-                                        <Setter Property="Text" Value="{Binding AutoStartCountdownText}"/>
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
 
-                    <!-- Transfer mode -->
-                    <Border Style="{StaticResource SegmentedHostStyle}" Margin="0,16,0,0">
-                        <UniformGrid Rows="1">
-                            <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Manual"
-                                         IsChecked="{Binding IsTransferModeNone}"
-                                         ToolTip="Transfers run only when you press Run transfer. Nothing starts automatically."/>
-                            <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Auto-start"
-                                         IsChecked="{Binding IsTransferModeAutoStart}"
-                                         ToolTip="After launch, wait for the auto-start delay in Settings, then run one transfer and stop."/>
-                            <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Continuous"
-                                         IsChecked="{Binding IsTransferModeContinuous}"
-                                         ToolTip="Keep watching for remux-ready MP4s and transfer them as they appear. Stop returns to Manual."/>
-                        </UniformGrid>
-                    </Border>
-                    <TextBlock Text="{Binding TransferModeDescription}" Margin="2,7,0,0" Style="{StaticResource CaptionTextStyle}"
-                               Foreground="{DynamicResource TextTertiaryBrush}"/>
 
-                    <!-- Primary action -->
-                    <Button Margin="0,14,0,0" Height="40" Command="{Binding TransferPrimaryCommand}" AutomationProperties.Name="{Binding PrimaryActionText}">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.Stop}">
-                                        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.Cancel}">
-                                        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.KeepOpen}">
-                                        <Setter Property="Background" Value="{DynamicResource WarningBrush}"/>
-                                        <Setter Property="Foreground" Value="{DynamicResource WarningForegroundBrush}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource GlyphStyle}" Text="{Binding PrimaryActionGlyph}" FontSize="13" Margin="0,1,10,0"/>
-                            <TextBlock Text="{Binding PrimaryActionText}" FontSize="14"/>
-                        </StackPanel>
-                    </Button>
+                    <!-- Mode + primary action. Idle: full selector with Run below. Active (watching, transferring,
+                         countdowns): the selector folds to the current mode and the action sits beside it. -->
+                    <c:ModeActionPanel Margin="0,12,0,0" IsFolded="{Binding IsModeFolded}">
+                        <Border Style="{StaticResource SegmentedHostStyle}">
+                            <UniformGrid Rows="1">
+                                <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Manual"
+                                             IsChecked="{Binding IsTransferModeNone}"
+                                             ToolTip="Transfers run only when you press Run transfer. Nothing starts automatically."/>
+                                <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Auto-start"
+                                             IsChecked="{Binding IsTransferModeAutoStart}"
+                                             ToolTip="After launch, wait for the auto-start delay in Settings, then run one transfer and stop."/>
+                                <RadioButton Style="{StaticResource SegmentedItemStyle}" GroupName="TransferMode" Content="Continuous"
+                                             IsChecked="{Binding IsTransferModeContinuous}"
+                                             ToolTip="Keep watching for remux-ready MP4s and transfer them as they appear. Stop returns to Manual."/>
+                            </UniformGrid>
+                        </Border>
 
-                    <ProgressBar Margin="0,10,0,0" Height="4" Minimum="0" Maximum="1" Value="{Binding AutoStartCountdownProgress, Mode=OneWay}"
+                        <!-- Folded selector: just the active mode -->
+                        <Border Style="{StaticResource SegmentedHostStyle}" ToolTip="{Binding TransferModeDescription}">
+                            <Border CornerRadius="6" Background="{DynamicResource SegmentSelectedBrush}" Padding="10,6">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Direction="270" Opacity="0.18" Color="Black"/>
+                                </Border.Effect>
+                                <TextBlock Text="{Binding TransferModeLabel}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </Border>
+                        </Border>
+
+                        <Button Command="{Binding TransferPrimaryCommand}" AutomationProperties.Name="{Binding PrimaryActionText}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+                                    <!-- Size and position are driven by ModeActionPanel. -->
+                                    <Setter Property="Padding" Value="14,0"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsModeFolded}" Value="True">
+                                            <Setter Property="FontWeight" Value="Normal"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.Stop}">
+                                            <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource DangerTextBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.Cancel}">
+                                            <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource DangerTextBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding PrimaryActionKind}" Value="{x:Static vm:PrimaryActionKind.KeepOpen}">
+                                            <Setter Property="Background" Value="{DynamicResource WarningSubtleBrush}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource GlyphStyle}" Text="{Binding PrimaryActionGlyph}" FontSize="12" Margin="0,1,8,0"/>
+                                <TextBlock Text="{Binding PrimaryActionText}" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Button>
+                    </c:ModeActionPanel>
+
+                    <ProgressBar Margin="0,8,0,0" Height="3" Minimum="0" Maximum="1" Value="{Binding AutoStartCountdownProgress, Mode=OneWay}"
                                  Visibility="{Binding IsAutoStartCountdownActive, Converter={StaticResource BoolToVis}}"/>
 
                     <!-- Overall progress for everything queued in this run -->
-                    <StackPanel Margin="0,16,0,0" Visibility="{Binding ShowOverallProgress, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding ShowOverallProgress, Converter={StaticResource BoolToVis}}">
                         <Grid>
                             <TextBlock Text="{Binding OverallProgressText}" Style="{StaticResource BodyStrongTextStyle}"
                                        TextTrimming="CharacterEllipsis" Margin="0,0,48,0"/>
@@ -194,14 +223,14 @@
                                 </TextBlock.Style>
                             </TextBlock>
                         </Grid>
-                        <ProgressBar Margin="0,8,0,0" Height="6" Minimum="0" Maximum="1" Value="{Binding OverallProgress, Mode=OneWay}"
+                        <ProgressBar Margin="0,6,0,0" Height="6" Minimum="0" Maximum="1" Value="{Binding OverallProgress, Mode=OneWay}"
                                      IsIndeterminate="{Binding IsOverallIndeterminate}"/>
-                        <TextBlock Text="{Binding OverallDetailText}" Margin="0,6,0,0" Style="{StaticResource CaptionTextStyle}"
+                        <TextBlock Text="{Binding OverallDetailText}" Margin="0,4,0,0" Style="{StaticResource CaptionTextStyle}"
                                    Visibility="{Binding OverallDetailText, Converter={StaticResource HasValueToVis}}"/>
                     </StackPanel>
 
                     <!-- Folders -->
-                    <Border Style="{StaticResource DividerStyle}" Margin="0,16,0,8"/>
+                    <Border Style="{StaticResource DividerStyle}" Margin="0,12,0,6"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -215,7 +244,7 @@
 
                         <TextBlock Text="From" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource TextTertiaryBrush}"
                                    VerticalAlignment="Center" Width="34"/>
-                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="6,5" Margin="0,1"
+                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="6,4" Margin="0"
                                 HorizontalContentAlignment="Left" Command="{Binding OpenSourceFolderCommand}" AutomationProperties.Name="Open recordings folder">
                             <Button.ToolTip>
                                 <TextBlock Text="{Binding SourcePath, StringFormat='Open in Explorer&#x0a;{0}'}"/>
@@ -230,7 +259,7 @@
 
                         <TextBlock Grid.Row="1" Text="To" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource TextTertiaryBrush}"
                                    VerticalAlignment="Center" Width="34"/>
-                        <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="6,5" Margin="0,1"
+                        <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="6,4" Margin="0"
                                 HorizontalContentAlignment="Left" Command="{Binding OpenDestinationFolderCommand}" AutomationProperties.Name="Open destination folder">
                             <Button.ToolTip>
                                 <TextBlock Text="{Binding DestinationPath, StringFormat='Open in Explorer&#x0a;{0}'}"/>

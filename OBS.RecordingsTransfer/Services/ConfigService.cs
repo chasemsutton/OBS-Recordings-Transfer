@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using OBS.RecordingsTransfer.Models;
@@ -53,6 +54,9 @@ public class ConfigService
         settings.Theme = Enum.TryParse<AppTheme>(ReadValue(lines, "Theme", settings.Theme.ToString()), true, out var theme)
             ? theme
             : AppTheme.System;
+        settings.WindowWidth = ReadDouble(lines, "Window Width", settings.WindowWidth);
+        settings.WindowHeight = ReadDouble(lines, "Window Height", settings.WindowHeight);
+        settings.SettingsExtraWidth = ReadDouble(lines, "Settings Extra Width", settings.SettingsExtraWidth);
 
         return settings;
     }
@@ -80,13 +84,22 @@ public class ConfigService
             $"Update Channel: \"{settings.UpdateChannel}\"",
             $"Skip Destination Year Warning: \"{settings.SkipDestinationYearWarning}\"",
             $"Show Settings Panel: \"{settings.ShowSettingsPanel}\"",
-            $"Theme: \"{settings.Theme}\""
+            $"Theme: \"{settings.Theme}\"",
+            $"Window Width: \"{settings.WindowWidth.ToString("0", CultureInfo.InvariantCulture)}\"",
+            $"Window Height: \"{settings.WindowHeight.ToString("0", CultureInfo.InvariantCulture)}\"",
+            $"Settings Extra Width: \"{settings.SettingsExtraWidth.ToString("0", CultureInfo.InvariantCulture)}\""
         };
 
         File.WriteAllLines(_configPath, lines);
     }
 
     public string ConfigFilePath => _configPath;
+
+    private static double ReadDouble(List<string> lines, string key, double defaultValue) =>
+        double.TryParse(ReadValue(lines, key, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+        && !double.IsNaN(value) && !double.IsInfinity(value)
+            ? value
+            : defaultValue;
 
     private static TransferMode ParseTransferMode(List<string> lines, TransferMode defaultValue)
     {

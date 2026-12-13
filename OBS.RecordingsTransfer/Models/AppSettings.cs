@@ -26,6 +26,18 @@ public class AppSettings
     public bool ShowSettingsPanel { get; set; } = true;
     public AppTheme Theme { get; set; } = AppTheme.System;
 
+    /// <summary>Main window width without the settings panel.</summary>
+    public double WindowWidth { get; set; } = DefaultWindowWidth;
+    public double WindowHeight { get; set; } = DefaultWindowHeight;
+    /// <summary>
+    /// Extra width (can be negative) the user gave the window while settings were open, on top of
+    /// WindowWidth + the settings panel. 0 = settings simply expand out to the right.
+    /// </summary>
+    public double SettingsExtraWidth { get; set; }
+
+    public const double DefaultWindowWidth = 440;
+    public const double DefaultWindowHeight = 720;
+
     public static string GetDefaultSourcePath() =>
         Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
 }

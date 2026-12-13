@@ -63,7 +63,10 @@ public class MainViewModel : ViewModelBase
         nameof(UpdateChannelName),
         nameof(SkipDestinationYearWarning),
         nameof(ShowSettingsPanel),
-        nameof(ThemePreference)
+        nameof(ThemePreference),
+        nameof(WindowWidth),
+        nameof(WindowHeight),
+        nameof(SettingsExtraWidth)
     };
 
     private static readonly HashSet<string> QueueRefreshProperties = new(StringComparer.Ordinal)
@@ -393,6 +396,19 @@ public class MainViewModel : ViewModelBase
         _ => "Transfers only run when you press Run transfer."
     };
 
+    public string TransferModeLabel => TransferMode switch
+    {
+        TransferMode.AutoStart => "Auto-start",
+        TransferMode.Continuous => "Continuous",
+        _ => "Manual"
+    };
+
+    /// <summary>
+    /// While something is happening (watching, transferring, countdowns) the mode selector folds
+    /// down to the current mode and the action button sits beside it on one row.
+    /// </summary>
+    public bool IsModeFolded => PrimaryActionKind != PrimaryActionKind.Run;
+
     public bool ShowStopTransferButton =>
         (IsRunning || IsContinuousMode)
         && !IsAutoStartCountdownActive
@@ -534,8 +550,14 @@ public class MainViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Secondary status line under the headline; hidden when it would just repeat it.</summary>
-    public string StatusDetail => string.Equals(StatusText, StatusHeadline, StringComparison.OrdinalIgnoreCase) ? "" : StatusText;
+    /// <summary>
+    /// Secondary status line under the headline; hidden when it would just repeat the headline, or
+    /// while the overall progress block is already showing what's happening.
+    /// </summary>
+    public string StatusDetail =>
+        ShowOverallProgress || string.Equals(StatusText, StatusHeadline, StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : StatusText;
 
     public StatusKind StatusKind
     {
@@ -559,6 +581,7 @@ public class MainViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(PrimaryActionText));
                 OnPropertyChanged(nameof(PrimaryActionGlyph));
+                OnPropertyChanged(nameof(IsModeFolded));
             }
         }
     }
@@ -607,6 +630,29 @@ public class MainViewModel : ViewModelBase
     }
 
     public string SettingsToggleToolTip => ShowSettingsPanel ? "Hide settings" : "Show settings";
+
+    // Window layout (owned by MainWindow, persisted with the other settings).
+    private double _windowWidth = AppSettings.DefaultWindowWidth;
+    private double _windowHeight = AppSettings.DefaultWindowHeight;
+    private double _settingsExtraWidth;
+
+    public double WindowWidth
+    {
+        get => _windowWidth;
+        set => SetProperty(ref _windowWidth, Math.Round(value));
+    }
+
+    public double WindowHeight
+    {
+        get => _windowHeight;
+        set => SetProperty(ref _windowHeight, Math.Round(value));
+    }
+
+    public double SettingsExtraWidth
+    {
+        get => _settingsExtraWidth;
+        set => SetProperty(ref _settingsExtraWidth, Math.Round(value));
+    }
 
     public bool IsAutoStartCountdownActive
     {
@@ -688,7 +734,11 @@ public class MainViewModel : ViewModelBase
     public bool ShowOverallProgress
     {
         get => _showOverallProgress;
-        private set => SetProperty(ref _showOverallProgress, value);
+        private set
+        {
+            if (SetProperty(ref _showOverallProgress, value))
+                OnPropertyChanged(nameof(StatusDetail));
+        }
     }
 
     public bool IsOverallIndeterminate
@@ -1346,6 +1396,10 @@ public class MainViewModel : ViewModelBase
 
     public void PrepareForClose()
     {
+        // Flush any pending debounced save (e.g. the window was just resized) before cancelling it.
+        if (_autoSaveCts is { IsCancellationRequested: false })
+            AutoSaveSettings();
+
         _isClosing = true;
         CancelAutoStart();
         CancelAutoClose();
@@ -1381,6 +1435,9 @@ public class MainViewModel : ViewModelBase
             SkipDestinationYearWarning = settings.SkipDestinationYearWarning;
             ShowSettingsPanel = settings.ShowSettingsPanel;
             ThemePreference = settings.Theme;
+            WindowWidth = settings.WindowWidth;
+            WindowHeight = settings.WindowHeight;
+            SettingsExtraWidth = settings.SettingsExtraWidth;
         }
         finally
         {
@@ -1447,7 +1504,10 @@ public class MainViewModel : ViewModelBase
         UpdateChannel = ParseUpdateChannel(),
         SkipDestinationYearWarning = SkipDestinationYearWarning,
         ShowSettingsPanel = ShowSettingsPanel,
-        Theme = ThemePreference
+        Theme = ThemePreference,
+        WindowWidth = WindowWidth,
+        WindowHeight = WindowHeight,
+        SettingsExtraWidth = SettingsExtraWidth
     };
 
     private int ParseAutoRunDelay()
@@ -1816,6 +1876,7 @@ public class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsContinuousMode));
         OnPropertyChanged(nameof(ShowStopTransferButton));
         OnPropertyChanged(nameof(TransferModeDescription));
+        OnPropertyChanged(nameof(TransferModeLabel));
         OnPropertyChanged(nameof(PrimaryActionText));
         CommandManager.InvalidateRequerySuggested();
         UpdateStatusPresentation();

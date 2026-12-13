@@ -37,7 +37,9 @@
         </DrawingImage.Drawing>
     </DrawingImage>
 
-    <!-- Simplified art for 16-24 px: full-bleed tile, bigger folder, chunkier arrow. -->
+    <!-- Simplified art for 16-48 px (taskbar, title bar, small/medium Explorer icons): full-bleed tile,
+         bigger folder, chunkier arrow. The taskbar shows the 32/40/48 px frames scaled to 75%, so these
+         must fill the whole square to match other apps. -->
     <DrawingImage x:Key="AppIconSmallImage">
         <DrawingImage.Drawing>
             <DrawingGroup>
