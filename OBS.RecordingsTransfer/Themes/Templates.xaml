@@ -167,6 +167,14 @@
     <Style x:Key="SettingsRowStyle" TargetType="Grid">
         <Setter Property="Margin" Value="14,12"/>
     </Style>
+    <!-- A settings row that depends on another switch: fades out while that switch is off. -->
+    <Style x:Key="DependentSettingsRowStyle" TargetType="Grid" BasedOn="{StaticResource SettingsRowStyle}">
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
     <Style x:Key="SettingsSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextStyle}">
         <Setter Property="Margin" Value="2,22,0,8"/>
     </Style>

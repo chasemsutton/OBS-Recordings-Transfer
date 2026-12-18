@@ -7,6 +7,12 @@ public class AppSettings
     public int MaxFileAgeDays { get; set; } = 90;
     public double MinFreeSpaceGb { get; set; } = 25;
     public int AutoCloseSeconds { get; set; } = 15;
+    /// <summary>Show a colored status badge on the taskbar icon (transferring, waiting, done, watching, error).</summary>
+    public bool TaskbarBadgesEnabled { get; set; } = true;
+    /// <summary>Minutes the green "done" check stays up. 0 = until the next transfer or the app restarts.</summary>
+    public int SuccessBadgeMinutes { get; set; } = 15;
+    /// <summary>Show a teal dot while Continuous mode is watching with nothing else to report.</summary>
+    public bool ContinuousBadgeEnabled { get; set; } = true;
     public bool VerifyTransfer { get; set; } = false;
     public bool VerifyRemux { get; set; } = false;
     /// <summary>When true, wait for OBS-style remux (stable size + moov) before moving MP4s.</summary>

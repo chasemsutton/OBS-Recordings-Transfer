@@ -503,6 +503,70 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Text="Taskbar status badges" Style="{StaticResource SettingTitleStyle}"/>
+                                        <TextBlock Text="A colored dot on the taskbar icon shows what the app is doing at a glance." Style="{StaticResource SettingDescriptionStyle}"/>
+                                        <WrapPanel Margin="0,3,0,0">
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,12,0">
+                                                <Ellipse Width="8" Height="8" Fill="#F8C866" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Transferring" Margin="5,0,0,0" Style="{StaticResource SettingDescriptionStyle}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,12,0">
+                                                <Ellipse Width="8" Height="8" Fill="#0FB5C4" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Watching" Margin="5,0,0,0" Style="{StaticResource SettingDescriptionStyle}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,12,0">
+                                                <Grid Width="9" Height="9" VerticalAlignment="Center">
+                                                    <Ellipse Fill="#0FB5C4"/>
+                                                    <Ellipse Width="5" Height="5" Stroke="White" StrokeThickness="1.2"/>
+                                                </Grid>
+                                                <TextBlock Text="Recording found" Margin="5,0,0,0" Style="{StaticResource SettingDescriptionStyle}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,12,0">
+                                                <Ellipse Width="8" Height="8" Fill="#16A34A" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Done" Margin="5,0,0,0" Style="{StaticResource SettingDescriptionStyle}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                <Ellipse Width="8" Height="8" Fill="#DC2626" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Needs attention" Margin="5,0,0,0" Style="{StaticResource SettingDescriptionStyle}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding TaskbarBadgesEnabled}"/>
+                                </Grid>
+                                <Border Style="{StaticResource SettingsDividerStyle}"/>
+                                <Grid Style="{StaticResource DependentSettingsRowStyle}" IsEnabled="{Binding TaskbarBadgesEnabled}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Text="Show done check for" Style="{StaticResource SettingTitleStyle}"/>
+                                        <TextBlock Text="Use 0 to keep it until the next transfer or the app restarts." Style="{StaticResource SettingDescriptionStyle}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBox Style="{StaticResource NumberBoxStyle}" Text="{Binding SuccessBadgeMinutes, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="min" Style="{StaticResource UnitTextStyle}"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Border Style="{StaticResource SettingsDividerStyle}"/>
+                                <Grid Style="{StaticResource DependentSettingsRowStyle}" IsEnabled="{Binding TaskbarBadgesEnabled}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Text="Watching dot in Continuous mode" Style="{StaticResource SettingTitleStyle}"/>
+                                        <TextBlock Text="Show the teal dot while Continuous mode watches for recordings, with a ring once it finds one OBS is still finishing." Style="{StaticResource SettingDescriptionStyle}"/>
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding ContinuousBadgeEnabled}"/>
+                                </Grid>
+                                <Border Style="{StaticResource SettingsDividerStyle}"/>
+                                <Grid Style="{StaticResource SettingsRowStyle}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
                                         <TextBlock Text="Start with Windows" Style="{StaticResource SettingTitleStyle}"/>
                                         <TextBlock Text="Launch when you sign in. Pair with Continuous mode to transfer in the background." Style="{StaticResource SettingDescriptionStyle}"/>
                                     </StackPanel>

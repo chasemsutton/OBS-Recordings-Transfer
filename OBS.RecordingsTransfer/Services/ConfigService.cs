@@ -47,6 +47,11 @@ public class ConfigService
             ReadValue(lines, "Update Channel", settings.UpdateChannel.ToString()), true, out var channel)
             ? channel
             : UpdateChannel.Stable;
+        settings.TaskbarBadgesEnabled = ReadBool(lines, "Taskbar Status Badges", settings.TaskbarBadgesEnabled);
+        settings.SuccessBadgeMinutes = int.TryParse(ReadValue(lines, "Done Badge Minutes", ""), out var badgeMinutes) && badgeMinutes >= 0
+            ? badgeMinutes
+            : settings.SuccessBadgeMinutes;
+        settings.ContinuousBadgeEnabled = ReadBool(lines, "Continuous Mode Badge", settings.ContinuousBadgeEnabled);
         settings.SkipDestinationYearWarning = bool.Parse(
             ReadValue(lines, "Skip Destination Year Warning", settings.SkipDestinationYearWarning.ToString()));
         settings.ShowSettingsPanel = bool.Parse(
@@ -71,6 +76,9 @@ public class ConfigService
             $"Max File Age (days): \"{settings.MaxFileAgeDays}\"",
             $"Minimum Free Space (GB): \"{settings.MinFreeSpaceGb}\"",
             $"Auto Close Timer (seconds): \"{settings.AutoCloseSeconds}\"",
+            $"Taskbar Status Badges: \"{settings.TaskbarBadgesEnabled}\"",
+            $"Done Badge Minutes: \"{settings.SuccessBadgeMinutes}\"",
+            $"Continuous Mode Badge: \"{settings.ContinuousBadgeEnabled}\"",
             $"Verify Transfer: \"{settings.VerifyTransfer}\"",
             $"Verify Remux: \"{settings.VerifyRemux}\"",
             $"Check Remux Complete: \"{settings.CheckRemuxComplete}\"",
@@ -100,6 +108,9 @@ public class ConfigService
         && !double.IsNaN(value) && !double.IsInfinity(value)
             ? value
             : defaultValue;
+
+    private static bool ReadBool(List<string> lines, string key, bool defaultValue) =>
+        bool.TryParse(ReadValue(lines, key, ""), out var value) ? value : defaultValue;
 
     private static TransferMode ParseTransferMode(List<string> lines, TransferMode defaultValue)
     {

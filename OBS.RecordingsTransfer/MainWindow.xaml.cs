@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Media = System.Windows.Media;
 using OBS.RecordingsTransfer.Controls;
 using OBS.RecordingsTransfer.ViewModels;
 using OBS.RecordingsTransfer.Views;
@@ -38,6 +39,7 @@ public partial class MainWindow : ThemedWindow
         _viewModel.RequestShowHistory += ShowHistoryWindow;
         _viewModel.SettingsPanelVisibilityChanged += ApplyLayoutForSettingsPanel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        Taskbar.Overlay = TaskbarBadgeImage(_viewModel.TaskbarBadge);
         _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
         Height = Math.Max(_viewModel.WindowHeight, MinWindowHeight);
         ApplyLayoutForSettingsPanel(_viewModel.ShowSettingsPanel);
@@ -90,7 +92,87 @@ public partial class MainWindow : ThemedWindow
             case nameof(MainViewModel.WindowTitle):
                 Taskbar.Description = _viewModel.WindowTitle;
                 break;
+            case nameof(MainViewModel.TaskbarBadge):
+                Taskbar.Overlay = TaskbarBadgeImage(_viewModel.TaskbarBadge);
+                break;
         }
+    }
+
+    private static readonly Dictionary<TaskbarBadge, ImageSource> TaskbarBadgeImages = new();
+
+    /// <summary>
+    /// The status badge Windows draws on the taskbar icon's corner (16 px). Windows owns the "running"
+    /// dot under the icon itself, so this overlay is the part an app can customize.
+    /// </summary>
+    private static ImageSource? TaskbarBadgeImage(TaskbarBadge badge)
+    {
+        if (badge == TaskbarBadge.None)
+            return null;
+        if (TaskbarBadgeImages.TryGetValue(badge, out var cached))
+            return cached;
+
+        var teal = Media.Color.FromRgb(0x0F, 0xB5, 0xC4);
+        var image = badge switch
+        {
+            // Amber arrow: moving files. Dark arrow, since white is hard to read on amber.
+            TaskbarBadge.Transferring => DrawBadge(Media.Color.FromRgb(0xF8, 0xC8, 0x66), Media.Color.FromRgb(0x2A, 0x1C, 0x02),
+                "M 4.9,8 L 10.9,8 M 8.3,5.4 L 10.9,8 L 8.3,10.6"),
+            // Teal with a white ring: a recording was found, waiting for OBS to finish it.
+            TaskbarBadge.Waiting => DrawBadge(teal, Media.Colors.White, null, ringRadius: 3.1),
+            // Green check: everything queued has moved.
+            TaskbarBadge.Done => DrawBadge(Media.Color.FromRgb(0x16, 0xA3, 0x4A), Media.Colors.White,
+                "M 5.05,8.3 L 7.15,10.4 L 11.05,5.9"),
+            // Red "!": a transfer failed or the destination can't be reached.
+            TaskbarBadge.Error => DrawBadge(Media.Color.FromRgb(0xDC, 0x26, 0x26), Media.Colors.White,
+                "M 8,4.7 L 8,8.6", dot: true),
+            // Plain teal: Continuous mode is watching for recordings.
+            _ => DrawBadge(teal, null, null)
+        };
+
+        TaskbarBadgeImages[badge] = image;
+        return image;
+    }
+
+    private static ImageSource DrawBadge(Media.Color fill, Media.Color? glyphColor, string? glyph, bool dot = false, double ringRadius = 0)
+    {
+        // Solid color that softly fades to transparent over the outer quarter of the circle.
+        Media.GradientStop Stop(byte alpha, double offset) =>
+            new(Media.Color.FromArgb(alpha, fill.R, fill.G, fill.B), offset);
+        var brush = new Media.RadialGradientBrush
+        {
+            GradientStops = { Stop(255, 0), Stop(255, 0.75), Stop(150, 0.89), Stop(0, 1) }
+        };
+
+        var group = new Media.DrawingGroup();
+        group.Children.Add(new Media.GeometryDrawing(brush, null,
+            new Media.EllipseGeometry(new System.Windows.Point(8, 8), 8, 8)));
+
+        if (glyphColor is { } color)
+        {
+            var glyphBrush = new Media.SolidColorBrush(color);
+            if (glyph != null)
+            {
+                var pen = new Media.Pen(glyphBrush, 1.9)
+                {
+                    StartLineCap = Media.PenLineCap.Round,
+                    EndLineCap = Media.PenLineCap.Round,
+                    LineJoin = Media.PenLineJoin.Round
+                };
+                group.Children.Add(new Media.GeometryDrawing(null, pen, Media.Geometry.Parse(glyph)));
+            }
+
+            if (ringRadius > 0)
+                group.Children.Add(new Media.GeometryDrawing(null, new Media.Pen(glyphBrush, 1.5),
+                    new Media.EllipseGeometry(new System.Windows.Point(8, 8), ringRadius, ringRadius)));
+
+            if (dot)
+                group.Children.Add(new Media.GeometryDrawing(glyphBrush, null,
+                    new Media.EllipseGeometry(new System.Windows.Point(8, 11.1), 1.1, 1.1)));
+        }
+
+        var image = new Media.DrawingImage(group);
+        image.Freeze();
+        return image;
     }
 
     private void ShowHistoryWindow()

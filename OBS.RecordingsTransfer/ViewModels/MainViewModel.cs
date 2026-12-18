@@ -27,6 +27,20 @@ public enum StatusKind
     Error
 }
 
+/// <summary>The badge drawn on the taskbar icon's corner, highest priority last.</summary>
+public enum TaskbarBadge
+{
+    None,
+    /// <summary>Continuous mode is watching for recordings.</summary>
+    Continuous,
+    /// <summary>Everything queued has moved (shown for a while).</summary>
+    Done,
+    /// <summary>A recording was found, but OBS hasn't finished it yet.</summary>
+    Waiting,
+    Transferring,
+    Error
+}
+
 public enum PrimaryActionKind
 {
     Run,
@@ -51,6 +65,9 @@ public class MainViewModel : ViewModelBase
         nameof(MaxFileAgeDays),
         nameof(MinFreeSpaceGb),
         nameof(AutoCloseSeconds),
+        nameof(TaskbarBadgesEnabled),
+        nameof(SuccessBadgeMinutes),
+        nameof(ContinuousBadgeEnabled),
         nameof(VerifyTransfer),
         nameof(VerifyRemux),
         nameof(CheckRemuxComplete),
@@ -101,6 +118,14 @@ public class MainViewModel : ViewModelBase
     private int _maxFileAgeDays = 90;
     private double _minFreeSpaceGb = 25;
     private int _autoCloseSeconds = 15;
+    private bool _taskbarBadgesEnabled = true;
+    private int _successBadgeMinutes = 15;
+    private bool _continuousBadgeEnabled = true;
+    private TaskbarBadge _taskbarBadge;
+    private bool _doneBadgeActive;
+    /// <summary>The last transfer failed; the red badge stays until a transfer succeeds.</summary>
+    private bool _badgeError;
+    private System.Windows.Threading.DispatcherTimer? _successBadgeTimer;
     private bool _verifyTransfer;
     private bool _verifyRemux;
     private bool _checkRemuxComplete = true;
@@ -282,7 +307,10 @@ public class MainViewModel : ViewModelBase
         private set
         {
             if (SetProperty(ref _destinationIssue, value))
+            {
                 OnPropertyChanged(nameof(HasDestinationIssue));
+                UpdateStatusPresentation();
+            }
         }
     }
 
@@ -304,6 +332,43 @@ public class MainViewModel : ViewModelBase
     {
         get => _autoCloseSeconds;
         set => SetProperty(ref _autoCloseSeconds, value);
+    }
+
+    public bool TaskbarBadgesEnabled
+    {
+        get => _taskbarBadgesEnabled;
+        set
+        {
+            if (!SetProperty(ref _taskbarBadgesEnabled, value))
+                return;
+            if (!value)
+                ClearTaskbarSuccessBadge();
+            UpdateStatusPresentation();
+        }
+    }
+
+    /// <summary>How long the green "done" check stays up. 0 = until the next transfer or the app restarts.</summary>
+    public int SuccessBadgeMinutes
+    {
+        get => _successBadgeMinutes;
+        set => SetProperty(ref _successBadgeMinutes, Math.Max(0, value));
+    }
+
+    public bool ContinuousBadgeEnabled
+    {
+        get => _continuousBadgeEnabled;
+        set
+        {
+            if (SetProperty(ref _continuousBadgeEnabled, value))
+                UpdateStatusPresentation();
+        }
+    }
+
+    /// <summary>The status badge on the taskbar icon, so a glance at the taskbar says what the app is doing.</summary>
+    public TaskbarBadge TaskbarBadge
+    {
+        get => _taskbarBadge;
+        private set => SetProperty(ref _taskbarBadge, value);
     }
 
     public bool VerifyTransfer
@@ -1129,6 +1194,7 @@ public class MainViewModel : ViewModelBase
                 MergeQueueFromPlanWhileRunning(plan);
             else
                 ApplyPlanToQueue(plan, logToActivity);
+            UpdateStatusPresentation();
 
             ShowRemuxIncompleteAlerts();
             ShowLowSpaceNoDeletesAlert();
@@ -1397,6 +1463,7 @@ public class MainViewModel : ViewModelBase
         CancelAutoStart();
         CancelAutoClose();
         StopContinuousLoopOnly();
+        ClearTaskbarSuccessBadge();
         _transferCts?.Cancel();
         _autoSaveCts?.Cancel();
         _queueRefreshCts?.Cancel();
@@ -1415,6 +1482,9 @@ public class MainViewModel : ViewModelBase
             MaxFileAgeDays = settings.MaxFileAgeDays;
             MinFreeSpaceGb = settings.MinFreeSpaceGb;
             AutoCloseSeconds = settings.AutoCloseSeconds;
+            TaskbarBadgesEnabled = settings.TaskbarBadgesEnabled;
+            SuccessBadgeMinutes = settings.SuccessBadgeMinutes;
+            ContinuousBadgeEnabled = settings.ContinuousBadgeEnabled;
             VerifyTransfer = settings.VerifyTransfer;
             VerifyRemux = settings.VerifyRemux;
             CheckRemuxComplete = settings.CheckRemuxComplete;
@@ -1485,6 +1555,9 @@ public class MainViewModel : ViewModelBase
         MaxFileAgeDays = MaxFileAgeDays,
         MinFreeSpaceGb = MinFreeSpaceGb,
         AutoCloseSeconds = AutoCloseSeconds,
+        TaskbarBadgesEnabled = TaskbarBadgesEnabled,
+        SuccessBadgeMinutes = SuccessBadgeMinutes,
+        ContinuousBadgeEnabled = ContinuousBadgeEnabled,
         VerifyTransfer = VerifyTransfer,
         VerifyRemux = VerifyRemux,
         CheckRemuxComplete = CheckRemuxComplete,
@@ -1697,6 +1770,7 @@ public class MainViewModel : ViewModelBase
         });
 
         var shouldAutoClose = false;
+        var movedAnything = false;
         var context = new TransferContext
         {
             CancellationToken = transferToken,
@@ -1764,6 +1838,8 @@ public class MainViewModel : ViewModelBase
             }
             else if (result.Success)
             {
+                movedAnything = result.Moved.Count > 0;
+                _badgeError = false;
                 var nothingDone = result.Moved.Count == 0 && result.Deleted.Count == 0;
                 StatusText = fromContinuousLoop
                     ? $"Last pass: {result.Moved.Count} moved, {result.Deleted.Count} deleted"
@@ -1776,6 +1852,8 @@ public class MainViewModel : ViewModelBase
             else
             {
                 _lastRunFailed = true;
+                _badgeError = true;
+                ClearTaskbarSuccessBadge();
                 StatusText = $"Finished with {result.Errors.Count} error(s)";
                 foreach (var error in result.Errors)
                     AppendLog($"ERROR: {error}");
@@ -1791,6 +1869,8 @@ public class MainViewModel : ViewModelBase
         catch (Exception ex)
         {
             _lastRunFailed = true;
+            _badgeError = true;
+            ClearTaskbarSuccessBadge();
             StatusText = "Transfer failed";
             AppendLog($"ERROR: {ex.Message}");
             ErrorLogService.Write(ex);
@@ -1803,6 +1883,12 @@ public class MainViewModel : ViewModelBase
                 item.ResetToPending();
             IsRunning = false;
         }
+
+        // Green check on the taskbar icon once everything queued has moved, so a glance says "done".
+        if (TaskbarBadgesEnabled && movedAnything && !_lastRunFailed && !_isClosing &&
+            !ActiveItems.Any(i => i.ActionType is TransferActionType.Move or TransferActionType.WaitingRemux))
+            ShowTaskbarSuccessBadgeFor(SuccessBadgeMinutes);
+        UpdateStatusPresentation();
 
         if (shouldAutoClose)
             _ = StartAutoCloseAsync();
@@ -2077,6 +2163,9 @@ public class MainViewModel : ViewModelBase
             }
         }
 
+        if (copying)
+            ClearTaskbarSuccessBadge();
+
         var total = _runCompletedBytes + remainingBytes;
         var done = _runCompletedBytes + inFlightBytes;
         var fraction = total > 0 ? Math.Clamp(done / (double)total, 0, 1) : 0;
@@ -2109,6 +2198,55 @@ public class MainViewModel : ViewModelBase
         WindowTitle = total > 0 ? $"{fraction * 100:0}% · {AppTitle}" : AppTitle;
 
         UpdateStatusPresentation(copying, waitingForRemux);
+    }
+
+    /// <summary>Shows the badge for <paramref name="minutes"/>; 0 keeps it until the next transfer or restart.</summary>
+    private void ShowTaskbarSuccessBadgeFor(int minutes)
+    {
+        _successBadgeTimer?.Stop();
+        if (minutes > 0)
+        {
+            _successBadgeTimer ??= CreateSuccessBadgeTimer();
+            _successBadgeTimer.Interval = TimeSpan.FromMinutes(minutes);
+            _successBadgeTimer.Start();
+        }
+
+        _doneBadgeActive = true;
+        UpdateStatusPresentation();
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateSuccessBadgeTimer()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer();
+        timer.Tick += (_, _) => ClearTaskbarSuccessBadge();
+        return timer;
+    }
+
+    private void ClearTaskbarSuccessBadge()
+    {
+        _successBadgeTimer?.Stop();
+        if (!_doneBadgeActive)
+            return;
+        _doneBadgeActive = false;
+        UpdateStatusPresentation();
+    }
+
+    /// <summary>
+    /// Picks the taskbar badge, most urgent first: red needs attention, amber transferring,
+    /// teal with a ring for a recording OBS hasn't finished, green done (for a while),
+    /// plain teal for Continuous mode watching.
+    /// </summary>
+    private void UpdateTaskbarBadge(bool copying, bool waitingForRemux)
+    {
+        var watching = IsContinuousMode && ContinuousBadgeEnabled;
+        TaskbarBadge = !TaskbarBadgesEnabled || _isClosing ? TaskbarBadge.None
+            : _badgeError || _isShowingTransferError || HasDestinationIssue ? TaskbarBadge.Error
+            : IsRunning && (copying || ActiveItems.Any(i => i.ActionType == TransferActionType.Move)) ? TaskbarBadge.Transferring
+            : (IsRunning && waitingForRemux)
+              || (watching && ActiveItems.Any(i => i.ActionType == TransferActionType.WaitingRemux)) ? TaskbarBadge.Waiting
+            : _doneBadgeActive ? TaskbarBadge.Done
+            : watching ? TaskbarBadge.Continuous
+            : TaskbarBadge.None;
     }
 
     private void SampleSpeed(long doneBytes)
@@ -2153,6 +2291,8 @@ public class MainViewModel : ViewModelBase
             : IsAutoStartCountdownActive ? PrimaryActionKind.Cancel
             : ShowStopTransferButton ? PrimaryActionKind.Stop
             : PrimaryActionKind.Run;
+
+        UpdateTaskbarBadge(copying, waitingForRemux);
     }
 
     #endregion
